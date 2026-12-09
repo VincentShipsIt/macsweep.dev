@@ -1,15 +1,9 @@
 import SwiftUI
 import AppKit
 
-// Centralized Liquid Glass (macOS 26 "Tahoe") helpers.
-//
-// MacSweep's minimum deployment target is macOS 26, so the Liquid Glass APIs are
-// always available — there is no availability gating or pre-26 fallback here.
-// Standard components (NavigationSplitView sidebars, .toolbar, List(.sidebar)
-// selection, sheets, default Button) adopt Liquid Glass automatically just by
-// building against the macOS 26 SDK; these helpers cover only the cases the
-// system does NOT give us for free — genuinely custom controls and the explicit
-// primary/secondary button styling.
+// Centralized Liquid Glass (macOS 26 "Tahoe") helpers with native macOS 15
+// Sequoia fallbacks so MacSweep runs across macOS 15+ while adopting true
+// Liquid Glass automatically on macOS 26+.
 //
 // Design rule (Apple HIG / WWDC25 "Meet Liquid Glass"): glass is the
 // navigation/control layer that floats above content, not wallpaper. Reserve it
@@ -19,6 +13,7 @@ import AppKit
 
 // MARK: - Glass factory
 
+@available(macOS 26.0, *)
 enum LiquidGlass {
     /// Build a `Glass` value with optional tint / interactivity.
     /// Tint is an accent — use sparingly (tinting everything makes nothing stand
@@ -31,59 +26,117 @@ enum LiquidGlass {
     }
 }
 
+/// Wraps grouped glass controls in `GlassEffectContainer` on macOS 26+ and
+/// passes content through unchanged on macOS 15.
+struct MacSweepGlassContainer<Content: View>: View {
+    let spacing: CGFloat?
+    @ViewBuilder let content: () -> Content
+
+    init(spacing: CGFloat? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            if let spacing {
+                GlassEffectContainer(spacing: spacing) {
+                    content()
+                }
+            } else {
+                GlassEffectContainer {
+                    content()
+                }
+            }
+        } else {
+            content()
+        }
+    }
+}
+
 // MARK: - Button styling
 
-/// Applies the native Liquid Glass button style. `prominent` selects the single
-/// primary call-to-action treatment (`.glassProminent`); otherwise the secondary
-/// glass treatment (`.glass`).
+/// Applies the native Liquid Glass button style on macOS 26+ or native bordered
+/// styles on macOS 15. `prominent` selects the single primary call-to-action
+/// treatment; otherwise the secondary treatment.
 private struct GlassButtonModifier: ViewModifier {
     let prominent: Bool
 
-    /// Selects the prominent glass style for the single primary action, or the
-    /// standard glass style for secondary actions.
     func body(content: Content) -> some View {
-        if prominent {
-            content.buttonStyle(.glassProminent)
+        if #available(macOS 26.0, *) {
+            if prominent {
+                content.buttonStyle(.glassProminent)
+            } else {
+                content.buttonStyle(.glass)
+            }
         } else {
-            content.buttonStyle(.glass)
+            if prominent {
+                content.buttonStyle(.borderedProminent)
+            } else {
+                content.buttonStyle(.bordered)
+            }
         }
     }
 }
 
 // MARK: - Custom-control glass
 
-/// Applies a raw `.glassEffect` clipped to `shape`. For genuinely custom controls
-/// (floating pills, circular action buttons) — NOT for content cards, which stay
-/// on standard materials.
+/// Applies a raw `.glassEffect` clipped to `shape` on macOS 26+, falling back to
+/// `.regularMaterial` with a subtle stroke on macOS 15. For genuinely custom
+/// controls (floating pills, circular action buttons) — NOT for content cards,
+/// which stay on standard materials.
 private struct GlassControlModifier<S: Shape>: ViewModifier {
     let shape: S
     let tint: Color?
     let interactive: Bool
 
-    /// Applies the configured glass material clipped to `shape`.
     func body(content: Content) -> some View {
-        content.glassEffect(
-            LiquidGlass.make(tint: tint, interactive: interactive),
-            in: shape
-        )
+        if #available(macOS 26.0, *) {
+            content.glassEffect(
+                LiquidGlass.make(tint: tint, interactive: interactive),
+                in: shape
+            )
+        } else {
+            content
+                .background {
+                    if let tint {
+                        shape.fill(tint.opacity(0.85))
+                    } else {
+                        shape.fill(.regularMaterial)
+                    }
+                }
+                .overlay {
+                    shape.stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                }
+                .clipShape(shape)
+        }
     }
 }
 
 extension View {
-    /// Native Liquid Glass button style. Use `prominent: true` for the one primary
-    /// action in a view; leave it `false` for secondary / toolbar actions.
+    /// Native Liquid Glass button style (macOS 26+) with bordered fallback (macOS 15).
     func glassButton(prominent: Bool = false) -> some View {
         modifier(GlassButtonModifier(prominent: prominent))
     }
 
-    /// Liquid Glass material on a custom control shape. Pass `interactive: true`
-    /// only when the control is tappable.
+    /// Liquid Glass material on a custom control shape (macOS 26+) with material
+    /// fallback (macOS 15). Pass `interactive: true` only when tappable.
     func glassControl<S: Shape>(
         in shape: S,
         tint: Color? = nil,
         interactive: Bool = false
     ) -> some View {
         modifier(GlassControlModifier(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    /// Applies `glassEffectID` on macOS 26+ and no-ops on macOS 15.
+    @ViewBuilder
+    func macSweepGlassEffectID(_ id: some Hashable & Sendable, in namespace: Namespace.ID) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffectID(id, in: namespace)
+        } else {
+            self
+        }
     }
 }
 

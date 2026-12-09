@@ -253,7 +253,7 @@ struct BuildArtifactsView: View {
                     // Adjacent glass pills share one container so they sample the
                     // same region and read as a cohesive cluster; the container
                     // spacing matches the HStack spacing.
-                    GlassEffectContainer(spacing: 8) {
+                    MacSweepGlassContainer(spacing: 8) {
                         HStack(spacing: 8) {
                             FilterChip(label: "All", isSelected: filterType == nil) {
                                 filterType = nil

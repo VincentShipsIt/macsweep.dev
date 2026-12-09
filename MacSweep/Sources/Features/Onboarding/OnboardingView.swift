@@ -55,7 +55,7 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             // Page content
             TabView(selection: $currentPage) {
-                ForEach(welcomePages.enumerated(), id: \.element.id) { index, page in
+                ForEach(Array(welcomePages.enumerated()), id: \.element.id) { index, page in
                     OnboardingPageView(page: page)
                         .tag(index)
                 }
@@ -93,7 +93,7 @@ struct OnboardingView: View {
                 // so the glass capsule morphs between them instead of hard-cutting.
                 // The animation is gated on reduce-motion; when motion is reduced
                 // the state swap is instant.
-                GlassEffectContainer {
+                MacSweepGlassContainer {
                     if currentPage < welcomePages.count {
                         primaryNavButton("Next", tint: .accentColor) {
                             changePage(to: currentPage + 1)
@@ -160,8 +160,8 @@ struct OnboardingView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(LiquidGlass.make(tint: tint, interactive: true), in: Capsule())
-        .glassEffectID("onboarding.primaryNav", in: primaryNavGlass)
+        .glassControl(in: Capsule(), tint: tint, interactive: true)
+        .macSweepGlassEffectID("onboarding.primaryNav", in: primaryNavGlass)
     }
 }
 

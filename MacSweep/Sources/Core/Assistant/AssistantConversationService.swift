@@ -111,7 +111,8 @@ actor AssistantConversationService {
         moduleCatalog: [AssistantModuleContext],
         existingRules: [AssistantWatchlistRule],
         config: AssistantProvidersConfiguration,
-        statuses: [AssistantProviderStatus]
+        statuses: [AssistantProviderStatus],
+        auditSnapshot: PassiveAuditSnapshot? = nil
     ) async -> AssistantScanPlan {
         let orderedProviders = providerOrder(config: config, statuses: statuses)
         var lastError: Error?
@@ -123,7 +124,8 @@ actor AssistantConversationService {
                     prompt: prompt,
                     moduleCatalog: moduleCatalog,
                     existingRules: existingRules,
-                    config: config
+                    config: config,
+                    auditSnapshot: auditSnapshot
                 )
             } catch {
                 lastError = error
@@ -162,7 +164,8 @@ actor AssistantConversationService {
         prompt: String,
         moduleCatalog: [AssistantModuleContext],
         existingRules: [AssistantWatchlistRule],
-        config: AssistantProvidersConfiguration
+        config: AssistantProvidersConfiguration,
+        auditSnapshot: PassiveAuditSnapshot?
     ) async throws -> AssistantScanPlan {
         guard let providerConfig = config.providers[provider]
             ?? AssistantProvidersConfiguration.default.providers[provider] else {
@@ -175,7 +178,12 @@ actor AssistantConversationService {
             try? FileManager.default.removeItem(at: outputURL)
         }
 
-        let promptText = makePrompt(prompt: prompt, moduleCatalog: moduleCatalog, existingRules: existingRules)
+        let promptText = makePrompt(
+            prompt: prompt,
+            moduleCatalog: moduleCatalog,
+            existingRules: existingRules,
+            auditSnapshot: auditSnapshot
+        )
         let result: String
 
         switch provider {
@@ -333,7 +341,8 @@ actor AssistantConversationService {
     private func makePrompt(
         prompt: String,
         moduleCatalog: [AssistantModuleContext],
-        existingRules: [AssistantWatchlistRule]
+        existingRules: [AssistantWatchlistRule],
+        auditSnapshot: PassiveAuditSnapshot?
     ) -> String {
         let moduleText = moduleCatalog
             .sorted { $0.id < $1.id }
@@ -346,15 +355,37 @@ actor AssistantConversationService {
                 "- \($0.id): \($0.label) | enabled=\($0.enabled) | paths=\($0.paths.joined(separator: ", "))"
             }.joined(separator: "\n")
 
+        let auditText: String
+        if let snapshot = auditSnapshot {
+            let topItems = snapshot.candidates
+                .filter { $0.sizeBytes > 0 }
+                .prefix(12)
+                .map { "- [\($0.tier.rawValue)] \($0.title) (\($0.formattedSize)): \($0.path ?? $0.detail)" }
+                .joined(separator: "\n")
+            let freeText = snapshot.diskFreeBytes?.formattedFileSize ?? "unknown"
+            auditText = """
+            Cached passive disk audit (generated \(ISO8601DateFormatter().string(from: snapshot.generatedAt)), free space: \(freeText)):
+            - Ready to clean: \(snapshot.readyBytes.formattedFileSize) (\(snapshot.readyCandidates.count) items)
+            - Needs review: \(snapshot.reviewBytes.formattedFileSize) (\(snapshot.reviewCandidates.count) items)
+            - Top cached findings:
+            \(topItems.isEmpty ? "- none" : topItems)
+            """
+        } else {
+            auditText = "Cached passive disk audit: none yet."
+        }
+
         return """
-        You are planning cleanup scans for MacSweep, a macOS cleaner.
+        You are MacSweep's local disk-auditing agent for a developer Mac.
 
         Rules:
-        - Prefer existing module IDs when they fit.
-        - Use customTargets only for explicit or strongly implied filesystem paths.
+        - Use the cached passive audit below to give grounded, specific answers about what is actually consuming disk space.
+        - Prefer existing module IDs when a targeted scan will help.
+        - Use customTargets for explicit or strongly implied filesystem paths (e.g. ~/.ollama/models, ~/.cache/huggingface, ~/Downloads, ~/www).
         - recommendedRules should only include paths the user appears to want watched persistently.
         - Never invent unsafe system paths like /System, /Applications, /private, ~/Library/Keychains, ~/.ssh.
-        - Keep explanations concise and operational.
+        - Keep explanations concise, concrete, and operational.
+
+        \(auditText)
 
         Available modules:
         \(moduleText)
@@ -442,7 +473,7 @@ final class AssistantCoordinator: ObservableObject {
     @Published private(set) var messages: [AssistantMessage] = [
         AssistantMessage(
             role: .system,
-            text: "Ask MacSweep to scan cache folders, inspect a path, or add persistent watchlists."
+            text: "MacSweep's local agent reads your passive disk audit, inspects folders read-only, and builds ready-to-clean cards inline."
         )
     ]
     @Published private(set) var currentPlan: AssistantScanPlan?
@@ -484,7 +515,11 @@ final class AssistantCoordinator: ObservableObject {
         }
     }
 
-    func submit(prompt: String) async {
+    func submit(
+        prompt: String,
+        auditSnapshot: PassiveAuditSnapshot? = nil,
+        inlineInspector: ((AssistantScanPlan) async -> [AuditCandidate])? = nil
+    ) async {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else { return }
 
@@ -498,17 +533,45 @@ final class AssistantCoordinator: ObservableObject {
             moduleCatalog: modules,
             existingRules: watchlistRules,
             config: providerConfig,
-            statuses: providerStatuses
+            statuses: providerStatuses,
+            auditSnapshot: auditSnapshot
         )
 
         currentPlan = plan
+        let candidates: [AuditCandidate]
+        if let inlineInspector, (!plan.modules.isEmpty || !plan.customTargets.isEmpty) {
+            candidates = await inlineInspector(plan)
+        } else {
+            candidates = []
+        }
+
         messages.append(
             AssistantMessage(
                 role: .assistant,
                 text: plan.explanation,
-                plan: plan
+                plan: plan,
+                inlineCandidates: candidates
             )
         )
+    }
+
+    func removeInlineCandidate(path: String) {
+        let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
+        messages = messages.map { message in
+            guard !message.inlineCandidates.isEmpty else { return message }
+            let remaining = message.inlineCandidates.filter { candidate in
+                guard let candidatePath = candidate.path else { return true }
+                return URL(fileURLWithPath: candidatePath).standardizedFileURL.path != normalized
+            }
+            return AssistantMessage(
+                id: message.id,
+                role: message.role,
+                text: message.text,
+                timestamp: message.timestamp,
+                plan: message.plan,
+                inlineCandidates: remaining
+            )
+        }
     }
 
     func saveRecommendedRules(from plan: AssistantScanPlan? = nil) async {

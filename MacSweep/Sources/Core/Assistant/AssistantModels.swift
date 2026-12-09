@@ -141,19 +141,22 @@ struct AssistantMessage: Identifiable, Sendable {
     let text: String
     let timestamp: Date
     let plan: AssistantScanPlan?
+    let inlineCandidates: [AuditCandidate]
 
     init(
         id: UUID = UUID(),
         role: AssistantMessageRole,
         text: String,
         timestamp: Date = Date(),
-        plan: AssistantScanPlan? = nil
+        plan: AssistantScanPlan? = nil,
+        inlineCandidates: [AuditCandidate] = []
     ) {
         self.id = id
         self.role = role
         self.text = text
         self.timestamp = timestamp
         self.plan = plan
+        self.inlineCandidates = inlineCandidates
     }
 }
 

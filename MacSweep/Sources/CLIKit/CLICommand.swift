@@ -16,6 +16,8 @@ public enum CLICommand: Sendable, Equatable {
     case modulesList(CLIOutputFormat)
     case version(CLIOutputFormat)
     case doctor(CLIOutputFormat)
+    case audit(refresh: Bool, includeAgent: Bool, format: CLIOutputFormat)
+    case mcp
     case space(CLIOutputFormat)
     case spaceLens(path: String?, depth: Int, minSize: Int64, format: CLIOutputFormat)
     case loginItemsList(CLIOutputFormat)
@@ -96,6 +98,13 @@ public enum CLICommandParser {
             return try parseVersion(arguments.dropFirst())
         case "doctor":
             return .doctor(try parseTrailingFormat(arguments.dropFirst()))
+        case "audit":
+            return try parseAudit(arguments.dropFirst())
+        case "mcp":
+            if let extra = arguments.dropFirst().first {
+                throw CLIParseError.unexpectedArgument(extra)
+            }
+            return .mcp
         case "space":
             return try parseSpace(arguments.dropFirst())
         case "login-items":
@@ -790,6 +799,31 @@ public enum CLICommandParser {
         return .privacyClear(action: subcommand, yes: yes, format: format)
     }
 
+    // MARK: - audit
+
+    /// `audit [--refresh] [--agent] [--format json|text]`
+    private static func parseAudit(_ args: ArraySlice<String>) throws -> CLICommand {
+        var refresh = false
+        var includeAgent = false
+        var rest: [String] = []
+        for arg in args {
+            switch arg {
+            case "--refresh":
+                refresh = true
+            case "--agent":
+                includeAgent = true
+                refresh = true
+            default:
+                rest.append(arg)
+            }
+        }
+        return .audit(
+            refresh: refresh,
+            includeAgent: includeAgent,
+            format: try parseTrailingFormat(ArraySlice(rest))
+        )
+    }
+
     // MARK: - monitor
 
     /// `monitor [--format json|text]` → one-shot system snapshot.
@@ -803,6 +837,8 @@ public enum CLIHelp {
     macsweep
 
     Commands:
+      macsweep audit [--refresh] [--agent] [--format json|text]
+      macsweep mcp
       macsweep scan [--modules <csv>] [--smart-care] [--format json|text]
       macsweep dry-run [--modules <csv>] [--smart-care] [--format json|text]
       macsweep apply [--modules <csv>] [--smart-care] [--yes] [--format json|text]

@@ -66,7 +66,8 @@ MacSweep/.build/
 
 # Headless snapshot output (regenerable via scripts/render-screenshots.sh)
 scripts/screenshots/*
-!scripts/screenshots/02-assistant.png
+!scripts/screenshots/audit-queue-results.png
+!scripts/screenshots/agent-console.png
 !scripts/screenshots/26-system-junk-results.png
 !scripts/screenshots/27-large-old-files-results.png
 

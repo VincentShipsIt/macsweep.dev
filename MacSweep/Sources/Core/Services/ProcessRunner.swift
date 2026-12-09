@@ -339,8 +339,12 @@ enum ProcessRunner {
             )
         }
         if let currentDirectory = options.currentDirectory {
-            let directoryStatus = currentDirectory.path.withCString {
-                posix_spawn_file_actions_addchdir(&fileActions, $0)
+            let directoryStatus = currentDirectory.path.withCString { path in
+                if #available(macOS 26.0, *) {
+                    return posix_spawn_file_actions_addchdir(&fileActions, path)
+                } else {
+                    return posix_spawn_file_actions_addchdir_np(&fileActions, path)
+                }
             }
             try checkSpawnSetup(directoryStatus, operation: "set current directory")
         }
