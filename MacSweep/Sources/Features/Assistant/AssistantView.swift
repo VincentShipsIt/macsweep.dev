@@ -3,28 +3,30 @@ import SwiftUI
 struct AssistantView: View {
     @EnvironmentObject var appState: AppState
     @State private var prompt = ""
+    @State private var pendingInlineCandidates: [AuditCandidate] = []
+    @State private var showingInlineReview = false
     @FocusState private var isComposerFocused: Bool
 
     private let promptSuggestions = [
         AssistantPromptSuggestion(
-            icon: "folder.badge.gearshape",
-            title: "Inspect Downloads",
-            prompt: "Inspect ~/Downloads for large old files and safe cleanup candidates."
+            icon: "sparkles",
+            title: "Audit My Biggest Bloat",
+            prompt: "What is taking the most space right now based on my passive audit, and what is safe to clean?"
         ),
         AssistantPromptSuggestion(
-            icon: "sparkles.rectangle.stack",
-            title: "Review Caches",
-            prompt: "Plan a safe scan for user caches, browser caches, and service worker data."
+            icon: "cpu",
+            title: "Inspect AI & ML Storage",
+            prompt: "Inspect ~/.ollama/models, ~/.cache/huggingface, and ~/.lmstudio/models for stale weights."
         ),
         AssistantPromptSuggestion(
-            icon: "scope",
-            title: "Watch a Folder",
-            prompt: "Always watch ~/Library/Logs and suggest safe exclusions."
+            icon: "hammer",
+            title: "Check Dev & Worktree Caches",
+            prompt: "Inspect developer caches, package caches, and stale node_modules across my workspaces."
         ),
         AssistantPromptSuggestion(
-            icon: "photo.on.rectangle.angled",
-            title: "Find Similar Photos",
-            prompt: "Look for duplicate and similar photos I can review before deleting."
+            icon: "lock.shield",
+            title: "Watch & Protect Folders",
+            prompt: "Always watch ~/Downloads and ~/Library/Logs and suggest safe exclusions."
         ),
     ]
 
@@ -34,10 +36,31 @@ struct AssistantView: View {
 
     var body: some View {
         FeaturePageShell(
-            title: "Assistant",
+            title: "Agent",
             trailing: AnyView(assistantActions)
         ) {
             conversationColumn
+        }
+        .cleanupReview(
+            isPresented: $showingInlineReview,
+            items: pendingInlineCandidates.compactMap { $0.toCleanupItem() },
+            disposition: .trash,
+            note: "Inline agent candidates are re-checked live by SafetyChecker and DeletionGuard before Trash.",
+            onConfirm: {
+                let cleaned = pendingInlineCandidates
+                let result = await appState.cleanAuditCandidates(cleaned, confirmedLargeDeletion: true)
+                for candidate in cleaned {
+                    if let path = candidate.path {
+                        assistant.removeInlineCandidate(path: path)
+                    }
+                }
+                return result
+            }
+        )
+        .onChange(of: showingInlineReview) { _, isPresented in
+            if !isPresented {
+                pendingInlineCandidates = []
+            }
         }
     }
 
@@ -80,6 +103,16 @@ struct AssistantView: View {
                                 onSaveRules: { plan in
                                     Task {
                                         await assistant.saveRecommendedRules(from: plan)
+                                    }
+                                },
+                                onTrashCandidate: { candidate in
+                                    pendingInlineCandidates = [candidate]
+                                    showingInlineReview = true
+                                },
+                                onProtectCandidate: { candidate in
+                                    appState.protectAuditCandidate(candidate)
+                                    if let path = candidate.path {
+                                        assistant.removeInlineCandidate(path: path)
                                     }
                                 }
                             )
@@ -138,7 +171,7 @@ struct AssistantView: View {
 
             HStack(alignment: .bottom, spacing: 10) {
                 TextField(
-                    "Ask the assistant to plan a scan or inspect a folder...",
+                    "Ask the agent to audit bloat, inspect a folder, or protect a path...",
                     text: $prompt,
                     axis: .vertical
                 )
@@ -205,7 +238,13 @@ struct AssistantView: View {
         prompt = ""
 
         Task {
-            await assistant.submit(prompt: currentPrompt)
+            await assistant.submit(
+                prompt: currentPrompt,
+                auditSnapshot: appState.auditSnapshot,
+                inlineInspector: { plan in
+                    await appState.executeAssistantPlanInline(plan)
+                }
+            )
         }
     }
 }
@@ -222,7 +261,8 @@ private struct AssistantPromptSuggestionGrid: View {
     let onSelect: (AssistantPromptSuggestion) -> Void
 
     private let columns = [
-        GridItem(.adaptive(minimum: 240), spacing: 10)
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
     ]
 
     var body: some View {
@@ -280,6 +320,8 @@ private struct AssistantMessageBubble: View {
     let isScanning: Bool
     let onRunPlan: (AssistantScanPlan) -> Void
     let onSaveRules: (AssistantScanPlan) -> Void
+    let onTrashCandidate: (AuditCandidate) -> Void
+    let onProtectCandidate: (AuditCandidate) -> Void
 
     var body: some View {
         HStack {
@@ -332,9 +374,9 @@ private struct AssistantMessageBubble: View {
                     Button {
                         onRunPlan(plan)
                     } label: {
-                        Label("Run Scan", systemImage: "play.fill")
+                        Label("Open in Smart Care", systemImage: "play.fill")
                     }
-                    .glassButton(prominent: true)
+                    .glassButton(prominent: message.inlineCandidates.isEmpty)
                     .controlSize(.small)
                     .disabled(isScanning)
 
@@ -348,6 +390,62 @@ private struct AssistantMessageBubble: View {
                     .disabled(plan.recommendedRules.isEmpty)
                 }
                 .padding(.top, 2)
+            }
+
+            if !message.inlineCandidates.isEmpty {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Audited Findings (\(message.inlineCandidates.count))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    ForEach(message.inlineCandidates.prefix(8)) { candidate in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(candidate.title)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                if let path = candidate.path {
+                                    Text(path)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            }
+
+                            Spacer(minLength: 6)
+
+                            Text(candidate.formattedSize)
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+
+                            if candidate.path != nil {
+                                Button {
+                                    onProtectCandidate(candidate)
+                                } label: {
+                                    Image(systemName: "lock.shield")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Protect forever")
+                            }
+
+                            if candidate.isDirectlyCleanable {
+                                Button {
+                                    onTrashCandidate(candidate)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Review and move to Trash")
+                            }
+                        }
+                        .padding(8)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
             }
         }
         .padding(12)

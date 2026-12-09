@@ -147,6 +147,18 @@ fi
 
 run_expect 4 "shred of a missing path exits not-found" shred "$FIXTURE_ROOT/does-not-exist" --yes
 
+# ------------------------------------------------------- local stdio MCP
+MCP_OUT="$(printf '%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | "$BIN" mcp 2>&1)"
+if [[ "$?" -eq 0 ]] && print -r -- "$MCP_OUT" | grep -Fq '"macsweep_audit_brief"'; then
+  ok "mcp stdio server answers initialize and tools/list"
+else
+  fail "mcp stdio server failed initialize/tools/list"
+  print -u2 -- "$MCP_OUT" | head -20
+fi
+
 # ------------------------------------------------------------------- result
 print ""
 if (( failures > 0 )); then

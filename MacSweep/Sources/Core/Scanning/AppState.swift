@@ -20,6 +20,11 @@ final class AppState: ObservableObject {
     /// to the UI separately from scan errors. Cleared at the start of each cleanup.
     @Published var lastDeletionError: String?
 
+    // MARK: - Passive Audit Cache
+    @Published var auditSnapshot: PassiveAuditSnapshot?
+    @Published var isAuditing = false
+    @Published var auditStatusMessage: String?
+
     // MARK: - Disk Usage
     @Published var diskUsage: DiskUsage?
 
@@ -28,7 +33,7 @@ final class AppState: ObservableObject {
     @Published var cleanupPerformanceHistory: [CleanupPerformanceEntry] = []
 
     // MARK: - UI State
-    @Published var selectedFeature: Feature = .smartScan
+    @Published var selectedFeature: Feature = .auditQueue
     @Published var showingConfirmation = false
     @Published private(set) var hasFullDiskAccess: Bool
 
@@ -82,6 +87,7 @@ final class AppState: ObservableObject {
         self.diskUsageProvider = diskUsageProvider
         self.cleanupOperation = cleanupOperation
         cleanupPerformanceHistory = cleanupPerformanceStore.history
+        auditSnapshot = PassiveAuditCacheStore.shared.load()
 
         Task {
             await refreshDiskUsage()

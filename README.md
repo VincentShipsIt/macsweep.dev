@@ -1,53 +1,38 @@
 # MacSweep
 
-> [!WARNING]
-> This project is under active development and is a work in progress.
-> Features may be incomplete, APIs may change, and there may be bugs.
-> Contributions and feedback welcome!
-
 [![Swift 6.2+](https://img.shields.io/badge/Swift-6.2+-orange.svg)](https://swift.org)
-[![macOS 26+](https://img.shields.io/badge/macOS-26+-blue.svg)](https://www.apple.com/macos/)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20Sequoia%20%2F%20Tahoe-blue.svg)](https://www.apple.com/macos/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A native macOS system cleaner with a SwiftUI app and a Homebrew-installable CLI.
-Scan, clean, and optimize your Mac with safety-first defaults.
+**The open-source, agent-led Mac cleaner for developers.**  
+Signed & notarized native SwiftUI app, Homebrew CLI, and local stdio MCP server — zero telemetry, safety-first defaults, Trash-first recovery.
 
 **Website:** [macsweep.dev](https://macsweep.dev)
 
-## Features
+## Why MacSweep?
 
-- **Smart Scan** - One-click deep scan for junk files
-- **System Cleanup** - Remove caches, logs, and temporary files
-- **Browser Cleanup** - Clean browser caches and service workers
-- **Developer Tools** - Clean node_modules, DerivedData, Docker, and more
-- **AI Assistant** - Use Codex or Claude locally to plan scans and maintain persistent watchlists
-- **Large File Finder** - Discover files taking up the most space
-- **Space Lens** - Visualize disk usage with an interactive chart
-- **App Uninstaller** - Completely remove apps and their leftovers
-- **File Shredder** - Securely delete sensitive files
-- **Privacy** - Clear browsing history and sensitive data
-- **Menu Bar Widget** - Quick access to system stats and actions
-- **Real-time Monitoring** - CPU, RAM, disk, battery, and network stats
+Traditional Mac cleaners make you click through 30 sidebar tabs and wait on spinners every week. MacSweep flips the workflow:
 
-MacSweep v1.2.0 includes dedicated [developer storage and cleanup workflows](docs/developer/README.md).
-Enable **Settings → Developer → Developer mode** for the disk map, project review,
-Xcode, toolchain, snapshot, VM, editor-cache and environment-check pages.
-App Leftovers and unified Updates live under Applications. Published release scope
-is recorded separately in [the current release notes](docs/releases/v1.2.0.md).
+- **Passive Audit Queue** — Audits system caches, browser bloat, developer artifacts, local AI/ML model weights (Ollama, Hugging Face, LM Studio, MLX, PyTorch, Playwright), and heavy unknown folders into a persisted cleanup cache (`audit-cache.json`). Open MacSweep and approve in one click.
+- **Autonomous Local Agent** — Uses your signed-in Claude or Codex CLI (strictly read-only) to inspect unknown heavy folders, explain *why* they're large, run inline inspections, and add permanent protection rules (`~/.macsweepprotect`).
+- **Built for Developers** — Deep guarded workflows for `node_modules`, Xcode DerivedData & simulators, Docker, toolchains (`nvm`/`pyenv`/`mise`/`rustup`), local Time Machine snapshots, VMs, IDE/editor caches, stale git projects (with verified ZIP archive), App Leftovers, unified Updates, and Environment Doctor.
+- **CLI + Local MCP Server (`macsweep mcp`)** — Connect Claude Code, Codex, Cursor, or Claude Desktop directly to MacSweep over local stdio JSON-RPC — no cloud account or hosted server required.
+- **Safety-First Core** — Default-deny `SafetyChecker`, live preflight re-measurement, 10 GiB single-run cap, conversation-archive protection, and Trash-first removal for user data.
 
 ## Screenshots
+
+### Passive Audit Queue & Local Agent
+
+<p align="center">
+  <img src="scripts/screenshots/audit-queue-results.png" alt="MacSweep passive audit queue with ready-to-clean caches and AI storage review" width="49%">
+  <img src="scripts/screenshots/agent-console.png" alt="MacSweep local agent console" width="49%">
+</p>
 
 ### Review before you clean
 
 <p align="center">
   <img src="scripts/screenshots/26-system-junk-results.png" alt="Reviewing selected system junk before cleanup" width="49%">
   <img src="scripts/screenshots/27-large-old-files-results.png" alt="Finding and selecting large old files" width="49%">
-</p>
-
-### AI-assisted analysis
-
-<p align="center">
-  <img src="scripts/screenshots/02-assistant.png" alt="macsweep.dev AI assistant with suggested cleanup tasks" width="100%">
 </p>
 
 ### Recover protected-folder access
@@ -59,10 +44,33 @@ correct System Settings pane.
 
 ## Requirements
 
-- macOS 26.0 (Tahoe) or later
-- Homebrew for the recommended CLI install
-- Swift 6.2+ / Xcode 26+ command-line tools for building from source
-- Full Disk Access permission (for scanning protected folders)
+- macOS 15.0 (Sequoia) or later (adopts native Liquid Glass automatically on macOS 26+ Tahoe)
+- Homebrew for the recommended CLI + app install
+- Swift 6.2+ / Xcode command-line tools for building from source
+- Full Disk Access permission (optional to launch; recommended for protected folders like Safari & Mail)
+
+## Connect Your Coding Agent (Local MCP)
+
+MacSweep ships a zero-config local stdio MCP server (`macsweep mcp`). Add it to Claude Code, Codex, Cursor, or Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "macsweep": {
+      "command": "macsweep",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Or run the passive auditor directly from your terminal:
+
+```bash
+macsweep audit --format json              # read cached audit brief (instant when fresh)
+macsweep audit --refresh --agent          # run fresh audit + local Claude/Codex bloat pass
+macsweep dry-run --smart-care             # preview exact safety-checked cleanup plan
+```
 
 ## Installation
 
@@ -84,11 +92,11 @@ you:
 Install MacSweep on this Mac.
 
 First run these read-only checks:
-- Confirm this Mac is running macOS 26.0 Tahoe or later with `sw_vers`.
+- Confirm this Mac is running macOS 15.0 Sequoia or later with `sw_vers`.
 - Check whether Homebrew is installed with `command -v brew`.
 - Check whether Apple's command-line tools can find Swift with `xcrun --find swift`.
 
-If macOS is older than 26.0, stop and explain that MacSweep cannot be installed.
+If macOS is older than 15.0, stop and explain that MacSweep cannot be installed.
 If Homebrew is missing, stop and ask me before installing Homebrew from https://brew.sh.
 If Apple's command-line tools are missing, run `xcode-select --install`, then wait for me to finish Apple's installer prompt before continuing.
 
@@ -397,7 +405,7 @@ reports inaccessible paths rather than treating them as clean.
 
 ## Known Limitations and Deferred Work
 
-- MacSweep currently requires macOS 26 Tahoe or later; older macOS releases
+- MacSweep currently requires macOS 15 Sequoia or later; older macOS releases
   are not supported.
 - Results can be partial when macOS denies access, a volume is offline, or an
   external tool such as Docker or Homebrew is unavailable.

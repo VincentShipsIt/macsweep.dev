@@ -21,7 +21,7 @@ import PackageDescription
 let package = Package(
     name: "MacSweep",
     platforms: [
-        .macOS(.v26)
+        .macOS(.v15)
     ],
     products: [
         .library(name: "MacSweepCore", targets: ["MacSweepCore"]),
@@ -49,9 +49,8 @@ let package = Package(
         )
     ],
     // Keep targets in Swift 5 language mode. The tools-version is 6.2 — required
-    // both for SwiftPM's swift-testing test runner and for the `.macOS(.v26)`
-    // platform, which PackageDescription only exposes at 6.2+. The language mode
-    // stays at .v5: the existing sources are not audited for Swift 6 strict
-    // concurrency and must keep compiling as-is.
+    // for SwiftPM's swift-testing test runner while keeping minimum deployment at
+    // macOS 15 Sequoia. The language mode stays at .v5: the existing sources are
+    // not audited for Swift 6 strict concurrency and must keep compiling as-is.
     swiftLanguageModes: [.v5]
 )

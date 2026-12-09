@@ -177,6 +177,14 @@ struct SnapshotRenderer {
         let protectedArtifact = developerActivityFixture()
 
         return developerStateVariants(size: size) + [
+            ("audit-queue-results", wrap(
+                AuditQueueView(snapshot: sampleAuditSnapshot()),
+                appState: AppState(initialFullDiskAccess: true)
+            )),
+            ("agent-console", wrap(
+                AssistantView(),
+                appState: AppState(initialFullDiskAccess: true)
+            )),
             ("developer-activity-protection", wrap(
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Developer Tools").font(.largeTitle)
@@ -274,6 +282,92 @@ struct SnapshotRenderer {
                 PackageManagersView(snapshotItems: managedCleanupFixtures()), appState: AppState()
             )),
         ]
+    }
+
+    static func sampleAuditSnapshot() -> PassiveAuditSnapshot {
+        PassiveAuditSnapshot(
+            generatedAt: Date().addingTimeInterval(-900),
+            machineName: "Mac Studio",
+            diskTotalBytes: 2_000_000_000_000,
+            diskFreeBytes: 412_000_000_000,
+            agentProvider: "Claude CLI",
+            agentSummary: "14.4 GB of safe regenerable caches ready to clean and 38.6 GB of local AI weights & stale builds queued for review.",
+            candidates: [
+                AuditCandidate(
+                    path: "/Users/you/Library/Caches/ms-playwright",
+                    title: "Playwright Browser Binaries",
+                    detail: "Downloaded headless Chromium/Firefox/WebKit binaries. Safely regenerates on demand.",
+                    category: "AI & ML Storage",
+                    sizeBytes: 3_400_000_000,
+                    tier: .readyToClean,
+                    origin: .deterministic,
+                    moduleID: "assistant-watchlist",
+                    regeneratesAutomatically: true
+                ),
+                AuditCandidate(
+                    path: "/Users/you/Library/Caches/Google/Chrome/Default",
+                    title: "Chrome Browser Cache",
+                    detail: "Regenerable HTTP & GPU cache files.",
+                    category: "Browser & Web Caches",
+                    sizeBytes: 4_100_000_000,
+                    tier: .readyToClean,
+                    origin: .deterministic,
+                    moduleID: "browser-chrome",
+                    destinationFeature: Feature.browserCleanup.rawValue,
+                    regeneratesAutomatically: true
+                ),
+                AuditCandidate(
+                    path: "/Users/you/.npm/_cacache",
+                    title: "npm Package Cache",
+                    detail: "Cached package tarballs — regenerates automatically on install.",
+                    category: "Package Manager",
+                    sizeBytes: 6_900_000_000,
+                    tier: .readyToClean,
+                    origin: .agentDiscovery,
+                    moduleID: "ai-analysis",
+                    regeneratesAutomatically: true
+                ),
+                AuditCandidate(
+                    path: "/Users/you/.ollama/models",
+                    title: "Ollama Local Models",
+                    detail: "Local GGUF model weights. Review unused models before moving to Trash.",
+                    category: "AI & ML Storage",
+                    sizeBytes: 24_800_000_000,
+                    tier: .needsReview,
+                    origin: .deterministic,
+                    moduleID: "assistant-watchlist",
+                    destinationFeature: Feature.developerDiskMap.rawValue,
+                    regeneratesAutomatically: false
+                ),
+                AuditCandidate(
+                    path: "/Users/you/.cache/huggingface/hub",
+                    title: "Hugging Face Model Hub Cache",
+                    detail: "Older quantized checkpoints untouched for 4+ months.",
+                    category: "AI & ML Storage",
+                    sizeBytes: 13_800_000_000,
+                    tier: .needsReview,
+                    origin: .agentDiscovery,
+                    moduleID: "assistant-watchlist",
+                    destinationFeature: Feature.developerDiskMap.rawValue,
+                    regeneratesAutomatically: false
+                ),
+                AuditCandidate(
+                    path: "/Users/you/Library/LaunchAgents/com.example.oldtool.plist",
+                    title: "Orphaned Launch Items issue",
+                    detail: "The configured executable is missing: /usr/local/bin/old-tool",
+                    category: "Environment Doctor",
+                    sizeBytes: 0,
+                    tier: .environment,
+                    origin: .deterministic,
+                    moduleID: "environment-doctor",
+                    destinationFeature: Feature.environmentDoctor.rawValue,
+                    regeneratesAutomatically: false,
+                    isDirectory: false
+                ),
+            ],
+            warnings: [],
+            durationSeconds: 4.2
+        )
     }
 
     static func managedCleanupFixtures() -> [CleanupItem] {
@@ -807,8 +901,9 @@ struct SnapshotRenderer {
 extension Feature {
     var slug: String {
         switch self {
+        case .auditQueue: return "queue"
         case .smartScan: return "smart-care"
-        case .assistant: return "assistant"
+        case .assistant: return "agent"
         case .share: return "share"
         case .cleanupHistory: return "cleanup-history"
         case .systemJunk: return "system-junk"

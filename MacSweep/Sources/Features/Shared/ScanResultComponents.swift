@@ -297,7 +297,7 @@ struct CleanupFooter: View {
     private static let controlSpacing: CGFloat = 10
 
     var body: some View {
-        GlassEffectContainer(spacing: Self.controlSpacing) {
+        MacSweepGlassContainer(spacing: Self.controlSpacing) {
             HStack(spacing: Self.controlSpacing) {
                 CleanupFooterSummary(
                     selectedCount: selectedCount,

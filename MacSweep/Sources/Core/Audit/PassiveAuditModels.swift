@@ -1,0 +1,247 @@
+import Foundation
+
+/// Priority tier for an item surfaced by MacSweep's passive disk auditor.
+public enum AuditTier: String, Codable, Sendable, CaseIterable, Hashable {
+    /// Verified safe, regenerable caches, trash, or eligible generated artifacts.
+    case readyToClean = "ready-to-clean"
+    /// High-impact items that need human judgement (AI/ML weights, stale repos,
+    /// large files, VMs, duplicates, leftovers, or agent-discovered folders).
+    case needsReview = "needs-review"
+    /// Non-deletion health & hygiene signals (Environment Doctor, snapshots, updates).
+    case environment = "environment"
+
+    public var title: String {
+        switch self {
+        case .readyToClean: return "Ready to Clean"
+        case .needsReview: return "Needs Your Call"
+        case .environment: return "Environment & Health"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .readyToClean:
+            return "Safe regenerable caches and verified generated artifacts. Re-checked live before Trash."
+        case .needsReview:
+            return "Large folders, local AI models, stale repos, or agent findings that need your confirmation."
+        case .environment:
+            return "Broken links, orphan launch items, snapshots, and outdated developer tools."
+        }
+    }
+}
+
+/// How an audit candidate was discovered.
+public enum AuditOrigin: String, Codable, Sendable, Hashable {
+    case deterministic
+    case agentDiscovery = "agent-discovery"
+
+    public var badgeTitle: String {
+        switch self {
+        case .deterministic: return "Verified Scan"
+        case .agentDiscovery: return "Agent Audit"
+        }
+    }
+}
+
+/// A single actionable or reviewable finding stored in the passive audit cache.
+public struct AuditCandidate: Identifiable, Codable, Hashable, Sendable {
+    public let id: UUID
+    public let path: String?
+    public let title: String
+    public let detail: String
+    public let category: String
+    public let sizeBytes: Int64
+    public let tier: AuditTier
+    public let origin: AuditOrigin
+    public let moduleID: String
+    public let destinationFeature: String?
+    public let regeneratesAutomatically: Bool
+    public let isDirectory: Bool
+    public let lastModified: Date?
+    public let protectedReason: String?
+
+    public init(
+        id: UUID = UUID(),
+        path: String?,
+        title: String,
+        detail: String,
+        category: String,
+        sizeBytes: Int64,
+        tier: AuditTier,
+        origin: AuditOrigin,
+        moduleID: String,
+        destinationFeature: String? = nil,
+        regeneratesAutomatically: Bool = false,
+        isDirectory: Bool = true,
+        lastModified: Date? = nil,
+        protectedReason: String? = nil
+    ) {
+        self.id = id
+        self.path = path
+        self.title = title
+        self.detail = detail
+        self.category = category
+        self.sizeBytes = sizeBytes
+        self.tier = tier
+        self.origin = origin
+        self.moduleID = moduleID
+        self.destinationFeature = destinationFeature
+        self.regeneratesAutomatically = regeneratesAutomatically
+        self.isDirectory = isDirectory
+        self.lastModified = lastModified
+        self.protectedReason = protectedReason
+    }
+
+    public var formattedSize: String {
+        sizeBytes > 0 ? sizeBytes.formattedFileSize : "—"
+    }
+
+    /// Whether this candidate can be directly cleaned via `ScanEngine` from the Queue.
+    public var isDirectlyCleanable: Bool {
+        guard protectedReason == nil, path != nil, tier != .environment else { return false }
+        return Self.directlyCleanableModules.contains(moduleID)
+    }
+
+    private static let directlyCleanableModules: Set<String> = [
+        "system-cache",
+        "trash-bins",
+        "browser-chrome",
+        "browser-safari",
+        "browser-firefox",
+        "browser-brave",
+        "browser-arc",
+        "browser-edge",
+        "service-workers",
+        "mail-attachments",
+        "cloud-cleanup",
+        "large-files",
+        "duplicates",
+        "similar-photos",
+        "ai-analysis",
+        "assistant-watchlist",
+    ]
+}
+
+extension AuditCandidate {
+    /// Converts a cleanable candidate into a `CleanupItem` routed through `ScanEngine`.
+    /// Agent-discovered or watchlist-targeted items route through `assistant-watchlist`
+    /// so they stay Trash-first and pass live `SafetyChecker` + `DeletionGuard` checks.
+    func toCleanupItem() -> CleanupItem? {
+        guard isDirectlyCleanable, let path else { return nil }
+        let targetModule: String
+        switch moduleID {
+        case "ai-analysis":
+            targetModule = AIAnalysisModule.moduleID
+        case "agent-discovery", "ai-ml-storage":
+            targetModule = AssistantWatchlistModule.moduleID
+        default:
+            targetModule = moduleID
+        }
+        return CleanupItem(
+            id: id,
+            path: URL(fileURLWithPath: path),
+            size: sizeBytes,
+            type: isDirectory ? .directory : .file,
+            module: targetModule,
+            moduleName: title,
+            lastModified: lastModified,
+            cleanupReviewReason: protectedReason
+        )
+    }
+}
+
+/// Persisted snapshot of MacSweep's latest passive disk audit.
+/// Loaded immediately on app open and served by `macsweep audit` / `macsweep mcp`.
+public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 1
+
+    public let schemaVersion: Int
+    public let generatedAt: Date
+    public let machineName: String
+    public let diskTotalBytes: Int64?
+    public let diskFreeBytes: Int64?
+    public let agentProvider: String?
+    public let agentSummary: String?
+    public let candidates: [AuditCandidate]
+    public let warnings: [String]
+    public let durationSeconds: Double
+
+    public init(
+        schemaVersion: Int = PassiveAuditSnapshot.currentSchemaVersion,
+        generatedAt: Date = Date(),
+        machineName: String = Host.current().localizedName ?? "Mac",
+        diskTotalBytes: Int64? = nil,
+        diskFreeBytes: Int64? = nil,
+        agentProvider: String? = nil,
+        agentSummary: String? = nil,
+        candidates: [AuditCandidate] = [],
+        warnings: [String] = [],
+        durationSeconds: Double = 0
+    ) {
+        self.schemaVersion = schemaVersion
+        self.generatedAt = generatedAt
+        self.machineName = machineName
+        self.diskTotalBytes = diskTotalBytes
+        self.diskFreeBytes = diskFreeBytes
+        self.agentProvider = agentProvider
+        self.agentSummary = agentSummary
+        self.candidates = candidates
+        self.warnings = warnings
+        self.durationSeconds = durationSeconds
+    }
+
+    public var readyCandidates: [AuditCandidate] {
+        candidates.filter { $0.tier == .readyToClean && $0.protectedReason == nil }
+    }
+
+    public var reviewCandidates: [AuditCandidate] {
+        candidates.filter { $0.tier == .needsReview || ($0.tier == .readyToClean && $0.protectedReason != nil) }
+    }
+
+    public var environmentCandidates: [AuditCandidate] {
+        candidates.filter { $0.tier == .environment }
+    }
+
+    public var readyBytes: Int64 {
+        readyCandidates.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    public var reviewBytes: Int64 {
+        reviewCandidates.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    public var totalReclaimableBytes: Int64 {
+        readyBytes + reviewBytes
+    }
+
+    public var isPartial: Bool {
+        !warnings.isEmpty
+    }
+
+    public func isStale(maxAge: TimeInterval = 6 * 3600, now: Date = Date()) -> Bool {
+        now.timeIntervalSince(generatedAt) > maxAge
+    }
+
+    /// Returns a copy with candidates matching any of `paths` removed (used after
+    /// cleanup or "Protect Forever" so the cached queue reflects changes immediately).
+    public func removing(paths: Set<String>) -> PassiveAuditSnapshot {
+        guard !paths.isEmpty else { return self }
+        let normalized = Set(paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        let remaining = candidates.filter { candidate in
+            guard let path = candidate.path else { return true }
+            return !normalized.contains(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
+        return PassiveAuditSnapshot(
+            schemaVersion: schemaVersion,
+            generatedAt: generatedAt,
+            machineName: machineName,
+            diskTotalBytes: diskTotalBytes,
+            diskFreeBytes: diskFreeBytes,
+            agentProvider: agentProvider,
+            agentSummary: agentSummary,
+            candidates: remaining,
+            warnings: warnings,
+            durationSeconds: durationSeconds
+        )
+    }
+}

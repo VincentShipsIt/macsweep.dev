@@ -2,7 +2,11 @@ import Foundation
 
 @MainActor
 final class ScanScheduler {
-    static let shared = ScanScheduler()
+    static let shared = ScanScheduler(
+        refreshAuditCache: {
+            _ = await PassiveAuditService().runAudit(includeAgent: false)
+        }
+    )
     static let taskIdentifier = "dev.macsweep.weeklyscan"
     nonisolated static let enabledDefaultsKey = "backgroundScanEnabled"
 
@@ -11,6 +15,7 @@ final class ScanScheduler {
     private let scan: () async -> PartialScanResult
     private let saveSummary: (ScanSummary) -> Void
     private let notify: @MainActor (Int64) -> Void
+    private let refreshAuditCache: (() async -> Void)?
     private let now: () -> Date
     private var timer: Timer?
     private var activeScan: Task<Void, Never>?
@@ -24,6 +29,7 @@ final class ScanScheduler {
         scan: @escaping () async -> PartialScanResult = { await ScanEngine().scanWithDiagnostics() },
         saveSummary: @escaping (ScanSummary) -> Void = { LastScanStore.shared.lastScan = $0 },
         notify: @escaping @MainActor (Int64) -> Void = { NotificationManager.shared.sendScanComplete(bytesFound: $0) },
+        refreshAuditCache: (() async -> Void)? = nil,
         now: @escaping () -> Date = { Date() }
     ) {
         self.config = config
@@ -31,6 +37,7 @@ final class ScanScheduler {
         self.scan = scan
         self.saveSummary = saveSummary
         self.notify = notify
+        self.refreshAuditCache = refreshAuditCache
         self.now = now
     }
 
@@ -97,6 +104,9 @@ final class ScanScheduler {
             let result = await scan()
             guard token == generation, isEnabled(), !Task.isCancelled else { return }
             activeScan = nil
+            if let refreshAuditCache {
+                await refreshAuditCache()
+            }
             if !result.isPartial {
                 let summary = ScanSummary(
                     date: now(), bytesFound: result.items.estimatedBytes,

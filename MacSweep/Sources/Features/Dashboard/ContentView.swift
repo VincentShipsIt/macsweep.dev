@@ -16,11 +16,12 @@ struct ContentView: View {
     var allowsInitialSidebarFocus = true
     @EnvironmentObject var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(DeveloperModePreferences.enabledKey) private var developerModeEnabled = false
+    @AppStorage(DeveloperModePreferences.enabledKey) private var developerModeEnabled = true
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var displayedFeature: Feature?
     @State private var developerToolsTab: DevToolsView.DevToolsTab = .artifacts
     @State private var usesSlideTransition = true
+    @State private var isToolsExpanded = false
     @FocusState private var isSidebarFocused: Bool
 
     var body: some View {
@@ -56,15 +57,18 @@ struct ContentView: View {
 
     private var sidebar: some View {
         List(selection: $appState.selectedFeature) {
-            ForEach(visibleSections) { section in
-                if section == .main {
-                    // Smart Scan at top (no header)
-                    ForEach(section.features) { feature in
-                        SidebarRow(feature: feature)
-                            .tag(feature)
-                    }
-                } else {
-                    // Grouped sections
+            // Primary agent-led surfaces always pinned at top
+            ForEach(FeatureSection.main.features) { feature in
+                SidebarRow(
+                    feature: feature,
+                    badge: feature == .auditQueue ? readyQueueBadge : nil
+                )
+                .tag(feature)
+            }
+
+            // Secondary specialist inspectors collapsed cleanly behind Tools
+            DisclosureGroup(isExpanded: $isToolsExpanded) {
+                ForEach(secondarySections) { section in
                     Section(section.rawValue) {
                         ForEach(section.features) { feature in
                             SidebarRow(feature: feature)
@@ -72,16 +76,34 @@ struct ContentView: View {
                         }
                     }
                 }
+            } label: {
+                Label("Inspectors & Tools", systemImage: "wrench.and.screwdriver")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
         }
         .listStyle(.sidebar)
         .focused($isSidebarFocused)
         .defaultFocus($isSidebarFocused, allowsInitialSidebarFocus)
         .accessibilityLabel("Feature navigation")
+        .onChange(of: appState.selectedFeature) { _, newFeature in
+            if newFeature.section != .main && !isToolsExpanded {
+                isToolsExpanded = true
+            }
+        }
         // No background overrides: the native sidebar draws its own Liquid Glass
         // material and selection highlight. Hiding the scroll background or forcing
         // it clear suppresses that material and was the cause of the broken-looking
         // selection chip.
+    }
+
+    private var readyQueueBadge: String? {
+        guard let bytes = appState.auditSnapshot?.readyBytes, bytes > 0 else { return nil }
+        return bytes.formattedFileSize
+    }
+
+    private var secondarySections: [FeatureSection] {
+        visibleSections.filter { $0 != .main }
     }
 
     private var visibleSections: [FeatureSection] {
@@ -156,6 +178,8 @@ struct ContentView: View {
     private func detailView(for feature: Feature) -> some View {
         switch feature {
         // Main
+        case .auditQueue:
+            staticDetail(AuditQueueView())
         case .smartScan:
             staticDetail(DashboardView(monitor: appState.systemMonitor))
         case .assistant:
@@ -286,7 +310,8 @@ private extension Feature {
              .duplicateFiles,
              .similarPhotos:
             return true
-        case .smartScan,
+        case .auditQueue,
+             .smartScan,
              .browserCleanup,
              .assistant,
              .share,
@@ -318,12 +343,18 @@ private extension Feature {
 
 struct SidebarRow: View {
     let feature: Feature
+    var badge: String? = nil
 
     var body: some View {
         // Plain Label only. The enclosing List(selection:) draws the native
         // Liquid Glass selection highlight and tints the icon for us — no custom
         // pill, no manual foreground/weight overrides to fight it.
-        Label(feature.rawValue, systemImage: feature.icon)
+        if let badge {
+            Label(feature.rawValue, systemImage: feature.icon)
+                .badge(badge)
+        } else {
+            Label(feature.rawValue, systemImage: feature.icon)
+        }
     }
 }
 
@@ -796,7 +827,7 @@ private struct SafetyDefaultRow: View {
 }
 
 struct DeveloperSettingsView: View {
-    @AppStorage(DeveloperModePreferences.enabledKey) private var developerModeEnabled = false
+    @AppStorage(DeveloperModePreferences.enabledKey) private var developerModeEnabled = true
 
     var body: some View {
         Form {

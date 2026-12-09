@@ -53,16 +53,19 @@ struct ScanSchedulerTests {
         var scans = 0
         var summaries: [ScanSummary] = []
         var notifications: [Int64] = []
+        var auditRefreshes = 0
         let scheduler = ScanScheduler(
             config: config, isEnabled: { true },
             scan: {
                 scans += 1
                 return result()
-            }, saveSummary: { summaries.append($0) }, notify: { notifications.append($0) }, now: { anchor })
+            }, saveSummary: { summaries.append($0) }, notify: { notifications.append($0) },
+            refreshAuditCache: { auditRefreshes += 1 }, now: { anchor })
         scheduler.register()
         scheduler.register()
         for _ in 0..<1_000 where summaries.isEmpty { await Task.yield() }
         #expect(scans == 1)
+        #expect(auditRefreshes == 1)
         #expect(summaries.count == 1)
         #expect(summaries.first?.bytesFound == 200_000_000)
         #expect(notifications == [200_000_000])

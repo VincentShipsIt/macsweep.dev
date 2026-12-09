@@ -16,7 +16,7 @@ enum FeatureSection: String, CaseIterable, Identifiable {
     var features: [Feature] {
         switch self {
         case .main:
-            return [.smartScan, .assistant, .cleanupHistory]
+            return [.auditQueue, .assistant, .smartScan, .cleanupHistory]
         case .cleanup:
             return [.systemJunk, .browserCleanup, .mailAttachments, .trashBins, .devTools, .aiAnalysis, .cloudCleanup]
         case .protection:
@@ -39,8 +39,9 @@ enum FeatureSection: String, CaseIterable, Identifiable {
 }
 
 enum Feature: String, CaseIterable, Identifiable {
+    case auditQueue = "Queue"
     case smartScan = "Smart Care"
-    case assistant = "Assistant"
+    case assistant = "Agent"
     case share = "Share"
     case cleanupHistory = "Cleanup History"
 
@@ -85,8 +86,9 @@ enum Feature: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .auditQueue: return "tray.full.fill"
         case .smartScan: return "sparkles.rectangle.stack"
-        case .assistant: return "bubble.left"
+        case .assistant: return "sparkles"
         case .share: return "square.and.arrow.up"
         case .cleanupHistory: return "clock.arrow.circlepath"
         case .systemJunk: return "gearshape.2"
@@ -125,7 +127,7 @@ enum Feature: String, CaseIterable, Identifiable {
 
     var section: FeatureSection {
         switch self {
-        case .smartScan, .assistant, .share, .cleanupHistory: return .main
+        case .auditQueue, .smartScan, .assistant, .share, .cleanupHistory: return .main
         case .systemJunk, .browserCleanup, .mailAttachments, .trashBins, .devTools, .aiAnalysis, .cloudCleanup:
             return .cleanup
         case .malwareRemoval, .privacy, .loginItems: return .protection
