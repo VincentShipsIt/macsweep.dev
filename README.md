@@ -16,7 +16,7 @@ Traditional Mac cleaners make you click through 30 sidebar tabs and wait on spin
 - **Passive Audit Queue** — Audits system caches, browser bloat, developer artifacts, local AI/ML model weights (Ollama, Hugging Face, LM Studio, MLX, PyTorch, Playwright), and heavy unknown folders into a persisted cleanup cache (`audit-cache.json`). Open MacSweep and approve in one click.
 - **Autonomous Local Agent** — Uses your signed-in Claude or Codex CLI (strictly read-only) to inspect unknown heavy folders, explain *why* they're large, run inline inspections, and add permanent protection rules (`~/.macsweepprotect`).
 - **Built for Developers** — Deep guarded workflows for `node_modules`, Xcode DerivedData & simulators, Docker, toolchains (`nvm`/`pyenv`/`mise`/`rustup`), local Time Machine snapshots, VMs, IDE/editor caches, stale git projects (with verified ZIP archive), App Leftovers, unified Updates, and Environment Doctor.
-- **CLI + Local MCP Server (`macsweep mcp`)** — Connect Claude Code, Codex, Cursor, or Claude Desktop directly to MacSweep over local stdio JSON-RPC — no cloud account or hosted server required.
+- **CLI + Local MCP Server (`macsweep mcp`)** — Connect Claude Code, Codex, Cursor, or Claude Desktop directly to MacSweep over local stdio JSON-RPC — no cloud account or hosted server required. Agents can plan a cleanup and ask for it; you approve it in the app.
 - **Safety-First Core** — Default-deny `SafetyChecker`, live preflight re-measurement, 10 GiB single-run cap, conversation-archive protection, and Trash-first removal for user data.
 
 ## Screenshots
@@ -63,6 +63,34 @@ MacSweep ships a zero-config local stdio MCP server (`macsweep mcp`). Add it to 
   }
 }
 ```
+
+### How an agent cleans up
+
+1. **Plan:** `macsweep_dry_run` scans without removing anything. It returns a plan
+   ID, the exact items, what it left out and why, and any module that failed.
+   The plan is valid for 24 hours and can be used once.
+2. **Ask:** `macsweep_request_cleanup` takes that plan ID and an optional reason.
+   It doesn't accept paths, and it never removes anything.
+3. **Approve:** MacSweep opens a review of the request, after scanning again and
+   leaving out anything that changed. Only the person at the Mac can approve it.
+4. **Report:** `macsweep_cleanup_status` tells the agent what was removed, skipped
+   or failed.
+
+The normal safety checks, protected paths and size limit apply to every request.
+
+This approval step covers the MCP tools. An agent that can also run shell commands
+could call `macsweep apply --yes`, or delete files without MacSweep, so keep your
+agent's own command approvals on.
+
+A full dry run can take a few minutes. If your agent gives up sooner, raise its MCP
+tool timeout or plan fewer `modules` at a time.
+
+### Audits while the app is closed
+
+Turn on **Settings → General → Audit while MacSweep is closed** to check for
+cleanable files about every 6 hours. These audits never remove anything. You can also
+include a daily pass by your own Claude or Codex command line tool, which is off by
+default.
 
 Or run the passive auditor directly from your terminal:
 
@@ -436,6 +464,10 @@ identification. This feature:
 - Never sends file contents, only directory names and sizes
 - Can be used without AI (deterministic scan works without an API key)
 - API key is stored in your macOS Keychain, never in plaintext
+
+Agent audits use your signed-in Claude or Codex command line tool instead of an API
+key. They send folder paths and sizes to that provider, never file contents. An
+agent connected over MCP sees the paths and sizes in the results it asks for.
 
 ## Tech Stack
 

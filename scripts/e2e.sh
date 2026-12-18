@@ -162,12 +162,54 @@ assert [r.get("id") for r in replies] == [1, 2], "unexpected response ids"
 assert all(r.get("jsonrpc") == "2.0" and "result" in r for r in replies), "missing result"
 assert "serverInfo" in replies[0]["result"], "initialize returned no serverInfo"
 names = {tool["name"] for tool in replies[1]["result"]["tools"]}
-assert {"macsweep_audit_brief", "macsweep_dry_run", "macsweep_protect_path"} <= names, names
+assert {
+    "macsweep_audit_brief", "macsweep_dry_run", "macsweep_protect_path",
+    "macsweep_request_cleanup", "macsweep_cleanup_status",
+} <= names, names
 ' 2>>"$MCP_ERR"; then
   ok "mcp stdio server answers initialize and tools/list"
 else
   fail "mcp stdio server failed initialize/tools/list"
   print -r -- "$MCP_OUT" | head -20 >&2
+  tail -20 "$MCP_ERR" >&2
+fi
+
+# An agent can plan a cleanup but not run one. The fixture home keeps the plan
+# out of the real plan store. Never request a valid plan here: that opens the app.
+MCP_HOME="$FIXTURE_ROOT/home"
+MCP_TRASHED="$MCP_HOME/.Trash/macsweep-e2e.log"
+mkdir -p "${MCP_TRASHED:h}"
+print "trashed" > "$MCP_TRASHED"
+if CFFIXED_USER_HOME="$MCP_HOME" python3 - "$BIN" "$MCP_TRASHED" <<'PY' 2>"$MCP_ERR"
+import json, os, subprocess, sys
+
+binary, log = sys.argv[1:]
+server = subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+def call(tool, **arguments):
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    server.stdin.write(json.dumps(request) + "\n")
+    server.stdin.flush()
+    result = json.loads(server.stdout.readline())["result"]
+    return result.get("isError", False), result["content"][0]["text"]
+
+failed, text = call("macsweep_dry_run", modules=["trash-bins"])
+assert not failed, text
+plan = json.loads(text)
+assert [os.path.realpath(item["path"]) for item in plan["items"]] == [os.path.realpath(log)], text
+for arguments in ({}, {"plan_id": "not-a-plan"}, {"plan_id": plan["planId"], "paths": [log]}):
+    failed, text = call("macsweep_request_cleanup", **arguments)
+    assert failed, text
+failed, text = call("macsweep_cleanup_status", plan_id=plan["planId"])
+assert not failed and json.loads(text)["state"] == "planned", text
+assert os.path.exists(log), "the dry run removed a file"
+server.stdin.close()
+assert server.wait(timeout=30) == 0
+PY
+then
+  ok "mcp plans a cleanup, refuses paths and removes nothing"
+else
+  fail "mcp cleanup plan check failed"
   tail -20 "$MCP_ERR" >&2
 fi
 
