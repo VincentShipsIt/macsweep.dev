@@ -93,8 +93,8 @@ struct AuditQueueView: View {
         .cleanupReview(
             isPresented: $showingCleanupReview,
             items: pendingCleanupItems,
-            disposition: .trash,
-            note: "Every path is re-checked live by SafetyChecker and DeletionGuard immediately before Trash.",
+            disposition: .forItems(pendingCleanupItems),
+            note: "Every path is re-checked live by SafetyChecker and DeletionGuard before any file changes.",
             onConfirm: {
                 let result = await appState.cleanAuditCandidates(
                     pendingCandidatesToClean,

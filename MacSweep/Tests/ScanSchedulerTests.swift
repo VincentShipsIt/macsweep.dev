@@ -119,4 +119,32 @@ struct ScanSchedulerTests {
         #expect(completed)
         #expect(config.nextScheduledScan == nil)
     }
+
+    @Test func cancellationDuringAuditRefreshCannotPersistNotifyOrReschedule() async {
+        let config = config()
+        config.setNextScheduledScan(anchor.addingTimeInterval(-1))
+        var enabled = true
+        var finish: CheckedContinuation<Void, Never>?
+        var completed = false
+        let scheduler = ScanScheduler(
+            config: config, isEnabled: { enabled }, scan: { result() },
+            saveSummary: { _ in Issue.record("Cancelled summary") },
+            notify: { _ in Issue.record("Cancelled notification") },
+            refreshAuditCache: {
+                await withCheckedContinuation { finish = $0 }
+                completed = true
+            }, now: { anchor })
+        scheduler.register()
+        for _ in 0..<1_000 where finish == nil { await Task.yield() }
+        #expect(finish != nil)
+        enabled = false
+        scheduler.cancelScheduledScan()
+        // Turned back on before the refresh ends: the cancelled run still must not finish.
+        enabled = true
+        finish?.resume()
+        for _ in 0..<1_000 where !completed { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(completed)
+        #expect(config.nextScheduledScan == nil)
+    }
 }

@@ -1,5 +1,17 @@
 import Foundation
 
+/// Outcome of running an assistant plan inline: what was found and what could not be scanned.
+struct AssistantInlineInspection: Sendable {
+    var candidates: [AuditCandidate] = []
+    var failures: [ModuleScanFailure] = []
+
+    var failureSummary: String? {
+        guard !failures.isEmpty else { return nil }
+        let details = failures.map { "\($0.moduleName): \($0.conciseMessage)" }.joined(separator: "\n")
+        return "Some checks did not finish, so these results are incomplete:\n\(details)"
+    }
+}
+
 extension AppState {
     /// Loads the persisted passive audit cache immediately and refreshes it in
     /// the background when empty or stale. Never wipes existing cached findings
@@ -9,7 +21,7 @@ extension AppState {
         includeAgent: Bool = false
     ) async {
         if auditSnapshot == nil {
-            auditSnapshot = PassiveAuditCacheStore.shared.load()
+            auditSnapshot = passiveAuditService.cacheStore.load()
         }
         if let snapshot = auditSnapshot, !snapshot.isStale(maxAge: maxAge) {
             return
@@ -29,29 +41,45 @@ extension AppState {
             auditStatusMessage = nil
         }
 
-        let service = PassiveAuditService()
-        let snapshot = await service.runAudit(includeAgent: includeAgent)
-        auditSnapshot = snapshot
+        publishAudit(await passiveAuditService.runAudit(includeAgent: includeAgent))
         await refreshDiskUsage()
     }
 
+    /// Publishes a finished audit without the paths the user cleaned or protected while it ran.
+    func publishAudit(_ snapshot: PassiveAuditSnapshot) {
+        let removed = pathsRemovedDuringAudit
+        pathsRemovedDuringAudit = []
+        auditSnapshot = snapshot.removing(paths: removed)
+        guard !removed.isEmpty else { return }
+        do {
+            try passiveAuditService.cacheStore.removePaths(removed)
+        } catch {
+            Log.scanError("Failed to update audit cache: \(error.localizedDescription)")
+        }
+    }
+
+    private func dropFromAudit(_ paths: Set<String>) {
+        if isAuditing { pathsRemovedDuringAudit.formUnion(paths) }
+        auditSnapshot = (passiveAuditService.cacheStore.load() ?? auditSnapshot)?.removing(paths: paths)
+    }
+
     /// Cleans reviewed `AuditCandidate`s via `ScanEngine` (live `SafetyChecker`
-    /// + `DeletionGuard` + Trash-first) and removes cleaned entries from cache.
+    /// + `DeletionGuard`) and removes cleaned entries from cache.
     func cleanAuditCandidates(
         _ candidates: [AuditCandidate],
         confirmedLargeDeletion: Bool = true
     ) async -> CleanupResult? {
         lastDeletionError = nil
         do {
-            let service = PassiveAuditService()
-            let result = try await service.cleanCandidates(
+            let result = try await passiveAuditService.cleanCandidates(
                 candidates,
                 dryRun: false,
                 confirmedLargeDeletion: confirmedLargeDeletion
             )
             lastCleanup = result
             recordCleanupPerformance(result)
-            auditSnapshot = PassiveAuditCacheStore.shared.load() ?? auditSnapshot
+            dropFromAudit(PassiveAuditService.cleanedPaths(
+                items: candidates.compactMap { $0.toCleanupItem() }, result: result))
             await refreshDiskUsage()
             if let summary = result.failureSummaryMessage {
                 lastDeletionError = summary
@@ -64,25 +92,28 @@ extension AppState {
     }
 
     /// Appends `candidate.path` to `~/.macsweepprotect` and immediately removes
-    /// it from the cached Queue so it won't be suggested again.
-    func protectAuditCandidate(_ candidate: AuditCandidate) {
-        guard let path = candidate.path else { return }
+    /// it from the cached Queue so it won't be suggested again. Returns whether the rule was saved.
+    @discardableResult
+    func protectAuditCandidate(_ candidate: AuditCandidate) -> Bool {
+        guard let path = candidate.path else { return false }
         do {
-            let updated = try PassiveAuditService().protectPathForever(path)
-            if let updated {
-                auditSnapshot = updated
-            } else if let current = auditSnapshot {
-                auditSnapshot = current.removing(paths: [path])
-            }
+            _ = try passiveAuditService.protectPathForever(path)
+        } catch let error as PassiveAuditCacheError {
+            lastDeletionError = error.localizedDescription
         } catch {
             lastDeletionError = "Couldn't save protection rule: \(error.localizedDescription)"
+            return false
         }
+        dropFromAudit([path])
+        return true
     }
 
     /// Executes an assistant scan plan inline and returns `AuditCandidate`s so
-    /// the Agent view can render actionable cleanup cards right in the thread.
-    func executeAssistantPlanInline(_ plan: AssistantScanPlan) async -> [AuditCandidate] {
+    /// the Agent view can render actionable cleanup cards right in the thread,
+    /// together with any module or target that could not be scanned.
+    func executeAssistantPlanInline(_ plan: AssistantScanPlan) async -> AssistantInlineInspection {
         var candidates: [AuditCandidate] = []
+        var failures: [ModuleScanFailure] = []
         var seen = Set<String>()
 
         func appendItem(_ item: CleanupItem) {
@@ -102,6 +133,7 @@ extension AppState {
                 tier: isReady ? .readyToClean : .needsReview,
                 origin: .agentDiscovery,
                 moduleID: item.module,
+                moduleName: item.moduleName,
                 regeneratesAutomatically: isReady,
                 isDirectory: item.type == .directory,
                 lastModified: item.lastModified,
@@ -111,19 +143,21 @@ extension AppState {
 
         if !plan.modules.isEmpty {
             let result = await scanEngine.scanWithDiagnostics(modules: plan.modules)
+            failures.append(contentsOf: result.failures)
             for item in result.items.sorted(by: { $0.size > $1.size }).prefix(25) {
                 appendItem(item)
             }
         }
 
         if !plan.customTargets.isEmpty {
-            if let items = try? await scanEngine.scanAssistantTargets(plan.customTargets) {
-                for item in items.sorted(by: { $0.size > $1.size }).prefix(25) {
-                    appendItem(item)
-                }
+            let (items, targetFailures) = await assistantResults(plan.customTargets)
+            failures.append(contentsOf: targetFailures)
+            for item in items.sorted(by: { $0.size > $1.size }).prefix(25) {
+                appendItem(item)
             }
         }
 
-        return candidates.sorted { $0.sizeBytes > $1.sizeBytes }
+        return AssistantInlineInspection(
+            candidates: candidates.sorted { $0.sizeBytes > $1.sizeBytes }, failures: failures)
     }
 }

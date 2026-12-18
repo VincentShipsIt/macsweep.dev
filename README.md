@@ -31,8 +31,8 @@ Traditional Mac cleaners make you click through 30 sidebar tabs and wait on spin
 ### Review before you clean
 
 <p align="center">
-  <img src="scripts/screenshots/26-system-junk-results.png" alt="Reviewing selected system junk before cleanup" width="49%">
-  <img src="scripts/screenshots/27-large-old-files-results.png" alt="Finding and selecting large old files" width="49%">
+  <img src="scripts/screenshots/system-junk-results.png" alt="Reviewing selected system junk before cleanup" width="49%">
+  <img src="scripts/screenshots/large-old-files-results.png" alt="Finding and selecting large old files" width="49%">
 </p>
 
 ### Recover protected-folder access

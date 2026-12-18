@@ -21,7 +21,7 @@ public enum AuditTier: String, Codable, Sendable, CaseIterable, Hashable {
     public var subtitle: String {
         switch self {
         case .readyToClean:
-            return "Safe regenerable caches and verified generated artifacts. Re-checked live before Trash."
+            return "Safe regenerable caches and verified generated artifacts. Re-checked live before any file changes."
         case .needsReview:
             return "Large folders, local AI models, stale repos, or agent findings that need your confirmation."
         case .environment:
@@ -54,6 +54,9 @@ public struct AuditCandidate: Identifiable, Codable, Hashable, Sendable {
     public let tier: AuditTier
     public let origin: AuditOrigin
     public let moduleID: String
+    /// Scanner-provided module name. Cleanup modules can branch on it (cloud "Local Copy"
+    /// items are evicted, not deleted), so it must survive the round trip through the cache.
+    public let moduleName: String?
     public let destinationFeature: String?
     public let regeneratesAutomatically: Bool
     public let isDirectory: Bool
@@ -70,6 +73,7 @@ public struct AuditCandidate: Identifiable, Codable, Hashable, Sendable {
         tier: AuditTier,
         origin: AuditOrigin,
         moduleID: String,
+        moduleName: String? = nil,
         destinationFeature: String? = nil,
         regeneratesAutomatically: Bool = false,
         isDirectory: Bool = true,
@@ -85,6 +89,7 @@ public struct AuditCandidate: Identifiable, Codable, Hashable, Sendable {
         self.tier = tier
         self.origin = origin
         self.moduleID = moduleID
+        self.moduleName = moduleName
         self.destinationFeature = destinationFeature
         self.regeneratesAutomatically = regeneratesAutomatically
         self.isDirectory = isDirectory
@@ -125,7 +130,7 @@ public struct AuditCandidate: Identifiable, Codable, Hashable, Sendable {
 extension AuditCandidate {
     /// Converts a cleanable candidate into a `CleanupItem` routed through `ScanEngine`.
     /// Agent-discovered or watchlist-targeted items route through `assistant-watchlist`
-    /// so they stay Trash-first and pass live `SafetyChecker` + `DeletionGuard` checks.
+    /// so they move to Trash and pass live `SafetyChecker` + `DeletionGuard` checks.
     func toCleanupItem() -> CleanupItem? {
         guard isDirectlyCleanable, let path else { return nil }
         let targetModule: String
@@ -143,7 +148,7 @@ extension AuditCandidate {
             size: sizeBytes,
             type: isDirectory ? .directory : .file,
             module: targetModule,
-            moduleName: title,
+            moduleName: moduleName ?? title,
             lastModified: lastModified,
             cleanupReviewReason: protectedReason
         )

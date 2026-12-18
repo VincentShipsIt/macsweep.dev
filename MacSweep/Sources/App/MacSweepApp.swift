@@ -72,9 +72,11 @@ struct MacSweepApp: App {
                 // other TCC-protected folders before the developer clicks anything.
                 return
                 #else
+                let appState = appDelegate.appState
+                ScanScheduler.shared.refreshAuditCache = { await appState.refreshPassiveAudit() }
                 ScanScheduler.shared.register()
                 NotificationManager.shared.requestPermission()
-                await appDelegate.appState.ensureFreshPassiveAudit()
+                await appState.ensureFreshPassiveAudit()
                 #endif
             }
             .onChange(of: showingOnboarding) { _, newValue in

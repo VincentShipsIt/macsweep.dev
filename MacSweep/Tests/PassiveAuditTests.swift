@@ -54,7 +54,7 @@ struct PassiveAuditTests {
         #expect(loaded.reviewBytes == 4_000_000_000)
         #expect(loaded.agentProvider == "Claude CLI")
 
-        let afterRemove = try #require(store.removePaths(["/tmp/cache-a"]))
+        let afterRemove = try #require(try store.removePaths(["/tmp/cache-a"]))
         #expect(afterRemove.readyCandidates.isEmpty)
         #expect(afterRemove.reviewCandidates.count == 1)
         #expect(store.load()?.candidates.count == 1)
@@ -70,14 +70,6 @@ struct PassiveAuditTests {
         try FileManager.default.createDirectory(at: sshDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: convDir, withIntermediateDirectories: true)
 
-        // Write a 105 MiB sparse/actual file? No — create a smaller file? Wait: discoverHeavyDirectories
-        // checks >= 100 MiB, so let's write a 101 MiB sparse file using FileHandle.truncate(atOffset:)
-        // or test directly with an explicit cache file. `truncate` is instant and APFS-sparse, wait:
-        // `DiskAnalyzer.directorySize` uses allocated size or logical size! Let's check with a real
-        // AI storage folder or write a file in Library/Caches/MysteryTool. Actually, let's test the
-        // schema + parser directly AND test a real 51 MiB file? Even cleaner: write a 1 MiB file in
-        // `.cache/huggingface/hub` isn't >= 50 MiB, so let's verify schema + payload parsing +
-        // real validation via a small helper test!
         let schemaData = try #require(AutonomousDiskAuditor.auditSchemaString.data(using: .utf8))
         let schema = try #require(try JSONSerialization.jsonObject(with: schemaData) as? [String: Any])
         #expect(schema["type"] as? String == "object")
@@ -170,5 +162,133 @@ struct PassiveAuditTests {
         let protectFile = tempDir.url.appending(path: ".macsweepprotect")
         let contents = try String(contentsOf: protectFile, encoding: .utf8)
         #expect(contents.contains("~/Downloads/keep-me"))
+    }
+
+    private func candidate(
+        _ path: String, module: String = "large-files", moduleName: String? = nil
+    ) -> AuditCandidate {
+        AuditCandidate(
+            path: path, title: "Title", detail: "Detail", category: "Other", sizeBytes: 1_024,
+            tier: .needsReview, origin: .deterministic, moduleID: module, moduleName: moduleName)
+    }
+
+    @Test func claudeRunsWithoutToolsOrUserMCPServers() throws {
+        let arguments = AutonomousDiskAuditor.claudeArguments(prompt: "PROMPT")
+        let tools = try #require(arguments.firstIndex(of: "--tools"))
+        #expect(arguments[tools + 1] == "")
+        #expect(arguments.contains("--strict-mcp-config"))
+        #expect(arguments.contains("--no-session-persistence"))
+        #expect(arguments.last == "PROMPT")
+    }
+
+    @Test func exhaustedReconnaissanceReportsWhatItDidNotMeasure() async throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-recon-budget")
+        let cache = tempDir.url.appending(path: "Library/Caches/Big")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data(count: 8_192).write(to: cache.appending(path: "blob"))
+
+        let auditor = AutonomousDiskAuditor(
+            homeDirectory: tempDir.url, minimumInterestingBytes: 1_024, reconnaissanceBudget: 0)
+        let output = await auditor.audit(knownPaths: [], includeAgent: false)
+        #expect(output.candidates.isEmpty)
+        #expect(output.warnings.contains { $0.contains("ran out of time") && $0.contains("Caches") })
+    }
+
+    @Test func reconnaissanceReportsTheItemCap() async throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-recon-cap")
+        for index in 0..<81 {
+            try FileManager.default.createDirectory(
+                at: tempDir.url.appending(path: "Downloads/item-\(index)"), withIntermediateDirectories: true)
+        }
+        let output = await AutonomousDiskAuditor(homeDirectory: tempDir.url)
+            .audit(knownPaths: [], includeAgent: false)
+        #expect(output.warnings.contains("Reconnaissance checked 80 of 81 items in Downloads."))
+    }
+
+    @Test func cachedAuditWithoutAgentCannotServeAnAgentRequest() {
+        let plain = PassiveAuditSnapshot(candidates: [])
+        let agent = PassiveAuditSnapshot(agentProvider: "Claude CLI", candidates: [])
+        #expect(PassiveAuditService.canServe(plain, includeAgent: false, maxAge: 60))
+        #expect(!PassiveAuditService.canServe(plain, includeAgent: true, maxAge: 60))
+        #expect(PassiveAuditService.canServe(agent, includeAgent: true, maxAge: 60))
+        let stale = PassiveAuditSnapshot(
+            generatedAt: Date(timeIntervalSinceNow: -120), agentProvider: "Claude CLI", candidates: [])
+        #expect(!PassiveAuditService.canServe(stale, includeAgent: true, maxAge: 60))
+    }
+
+    @Test func protectedAndIgnoredFindingsLeaveTheAudit() throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-user-ruled")
+        let home = tempDir.url
+        try "~/keep\n".write(to: home.appending(path: ".macsweepprotect"), atomically: true, encoding: .utf8)
+        try "~/ignored\n".write(to: home.appending(path: ".macsweepignore"), atomically: true, encoding: .utf8)
+        let paths = ["keep/models", "ignored", "other"].map { home.appending(path: $0).path }
+        let kept = PassiveAuditService.excludingUserRuled(
+            paths.map { candidate($0) }, rules: UserProtectionRules.load(homeURL: home))
+        #expect(kept.map(\.path) == [paths[2]])
+    }
+
+    @Test func protectExpandsTildeAgainstTheServiceHome() throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-protect-tilde")
+        let store = PassiveAuditCacheStore(fileURL: tempDir.url.appending(path: "audit-cache.json"))
+        try store.save(PassiveAuditSnapshot(candidates: [candidate(tempDir.url.appending(path: "keep").path)]))
+        let updated = try PassiveAuditService(cacheStore: store, homeDirectory: tempDir.url)
+            .protectPathForever("~/keep")
+        #expect(updated?.candidates.isEmpty == true)
+        let rules = try String(contentsOf: tempDir.url.appending(path: ".macsweepprotect"), encoding: .utf8)
+        #expect(rules.contains("~/keep"))
+    }
+
+    @Test func unreadableProtectionFileIsNeverOverwritten() throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-protect-unreadable")
+        let file = tempDir.url.appending(path: ".macsweepprotect")
+        let original = Data([0x7E, 0x2F, 0xFF, 0xFE, 0x0A])
+        try original.write(to: file)
+        let store = PassiveAuditCacheStore(fileURL: tempDir.url.appending(path: "audit-cache.json"))
+        #expect(throws: (any Error).self) {
+            _ = try PassiveAuditService(cacheStore: store, homeDirectory: tempDir.url).protectPathForever("~/new")
+        }
+        #expect(try Data(contentsOf: file) == original)
+    }
+
+    @Test func protectReportsACacheThatStillHoldsThePath() throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-protect-cache-failure")
+        let folder = tempDir.url.appending(path: "cache")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = PassiveAuditCacheStore(fileURL: folder.appending(path: "audit-cache.json"))
+        let target = tempDir.url.appending(path: "keep").path
+        try store.save(PassiveAuditSnapshot(candidates: [candidate(target)]))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+
+        #expect(throws: PassiveAuditCacheError.self) {
+            _ = try PassiveAuditService(cacheStore: store, homeDirectory: tempDir.url).protectPathForever(target)
+        }
+        let rules = try String(contentsOf: tempDir.url.appending(path: ".macsweepprotect"), encoding: .utf8)
+        #expect(rules.contains("~/keep"))
+    }
+
+    @Test func cleanupItemsKeepTheirModuleName() throws {
+        let named = candidate("/tmp/a", module: "cloud-cleanup", moduleName: "Cloud Cleanup")
+        let decoded = try JSONDecoder().decode(AuditCandidate.self, from: JSONEncoder().encode(named))
+        #expect(decoded.toCleanupItem()?.moduleName == "Cloud Cleanup")
+        #expect(candidate("/tmp/a").toCleanupItem()?.moduleName == "Title")
+    }
+
+    @Test func onlyPathsWithoutAFailureCountAsCleaned() throws {
+        let items = ["/tmp/ok", "/tmp/failed"].compactMap { candidate($0).toCleanupItem() }
+        try #require(items.count == 2)
+        let result = CleanupResult(
+            itemsProcessed: 1, bytesFreed: 1_024,
+            errors: [CleanupError(path: items[1].path, message: "Denied")])
+        #expect(PassiveAuditService.cleanedPaths(items: items, result: result) == ["/tmp/ok"])
+    }
+
+    @Test func inlineInspectionReportsModulesThatCouldNotBeScanned() {
+        #expect(AssistantInlineInspection().failureSummary == nil)
+        let partial = AssistantInlineInspection(failures: [
+            ModuleScanFailure(moduleID: "broken", moduleName: "Broken", message: "Denied")
+        ])
+        #expect(partial.failureSummary?.contains("incomplete") == true)
+        #expect(partial.failureSummary?.contains("Broken") == true)
     }
 }

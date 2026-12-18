@@ -24,6 +24,10 @@ final class AppState: ObservableObject {
     @Published var auditSnapshot: PassiveAuditSnapshot?
     @Published var isAuditing = false
     @Published var auditStatusMessage: String?
+    var passiveAuditService = PassiveAuditService()
+    /// Paths cleaned or protected while an audit runs. The running audit may already have
+    /// recorded them, so they are dropped from its result.
+    var pathsRemovedDuringAudit: Set<String> = []
 
     // MARK: - Disk Usage
     @Published var diskUsage: DiskUsage?

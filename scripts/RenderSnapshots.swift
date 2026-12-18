@@ -19,7 +19,8 @@ import Darwin
 // that every feature screen lays out without crashing. If cacheDisplay yields an
 // empty bitmap it falls back to SwiftUI's ImageRenderer so we always emit a PNG.
 //
-// Run via scripts/render-screenshots.sh. Output: scripts/screenshots/NN-feature.png
+// Run via scripts/render-screenshots.sh. Output: scripts/screenshots/NN-feature.png,
+// except README images, which keep an unnumbered name (see `publishedSlugs`).
 @main
 struct SnapshotRenderer {
     @MainActor
@@ -39,7 +40,7 @@ struct SnapshotRenderer {
         for feature in Feature.allCases {
             index += 1
             let slug = feature.slug
-            let name = String(format: "%02d-%@", index, slug)
+            let name = snapshotName(index: index, slug: slug)
             let url = outDir.appendingPathComponent("\(name).png")
 
             // Keep missing-permission recovery deterministic on the three
@@ -68,7 +69,7 @@ struct SnapshotRenderer {
         // layouts that only render after a scan has completed.
         for (slug, view) in dataStateVariants(size: shellSize) {
             index += 1
-            let name = String(format: "%02d-%@", index, slug)
+            let name = snapshotName(index: index, slug: slug)
             let url = outDir.appendingPathComponent("\(name).png")
             let ok = renderToPNG(view, size: shellSize, to: url)
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -78,7 +79,7 @@ struct SnapshotRenderer {
 
         for (slug, view, size) in onboardingVariants() {
             index += 1
-            let name = String(format: "%02d-%@", index, slug)
+            let name = snapshotName(index: index, slug: slug)
             let url = outDir.appendingPathComponent("\(name).png")
             let ok = renderToPNG(view, size: size, to: url)
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -91,6 +92,19 @@ struct SnapshotRenderer {
         FileHandle.standardError.write(Data("SNAPSHOT_SUMMARY rendered=\(results.count) usable=\(good) dir=\(outDir.path)\n".utf8))
         print("SNAPSHOT_DONE \(results.count) \(good) \(outDir.path)")
         exit(0)
+    }
+
+    /// Slugs the README embeds. Their file names must survive screens being added
+    /// or reordered, so they carry no sequence number.
+    static let publishedSlugs: Set<String> = [
+        "agent-console",
+        "audit-queue-results",
+        "large-old-files-results",
+        "system-junk-results"
+    ]
+
+    static func snapshotName(index: Int, slug: String) -> String {
+        publishedSlugs.contains(slug) ? slug : String(format: "%02d-%@", index, slug)
     }
 
     @MainActor

@@ -68,8 +68,8 @@ MacSweep/.build/
 scripts/screenshots/*
 !scripts/screenshots/audit-queue-results.png
 !scripts/screenshots/agent-console.png
-!scripts/screenshots/26-system-junk-results.png
-!scripts/screenshots/27-large-old-files-results.png
+!scripts/screenshots/system-junk-results.png
+!scripts/screenshots/large-old-files-results.png
 
 # gpt-image logo generation scratch
 .codex_logos/

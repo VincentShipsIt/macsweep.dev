@@ -13,7 +13,8 @@ import Foundation
 ///   5. Module-scoped carve-outs for user-managed and cloud roots (profile-gated).
 ///   6. Longest-prefix arbitration between `neverDelete` and `safeCacheRoots`
 ///      (the more-specific path wins, so `/var/folders` beats `/var`).
-///   7. Explicit module allow-zones (package-manager caches, trash, privacy).
+///   7. Explicit module allow-zones (package-manager caches, trash, privacy,
+///      AI analysis) and the scan-only assistant inventory zone.
 ///   8. Generic safe directory names (Cache/node_modules/DerivedData/…).
 ///   9. Default: `.unknown` (denied).
 struct SafetyChecker: Sendable {
@@ -28,6 +29,7 @@ struct SafetyChecker: Sendable {
     private static let trashModuleID = "trash-bins"
     private static let privacyModuleID = "privacy"
     private static let aiAnalysisModuleID = "ai-analysis"
+    private static let assistantWatchlistModuleID = "assistant-watchlist"
     private static let packageManagerModuleIDs: Set<String> = ["package-managers", "dev-tools"]
 
     // MARK: - Precomputed roots
@@ -58,6 +60,7 @@ struct SafetyChecker: Sendable {
     private static let cloudRoots = NormalizedRoots(ProtectedPaths.cloudRoots)
     private static let packageManagerCacheRoots = NormalizedRoots(ProtectedPaths.packageManagerCacheRoots)
     private static let aiAnalysisCacheRoots = NormalizedRoots(ProtectedPaths.aiAnalysisCacheRoots)
+    private static let assistantWatchlistScanRoots = NormalizedRoots(ProtectedPaths.assistantWatchlistScanRoots)
 
     // MARK: - Validation
 
@@ -443,6 +446,14 @@ struct SafetyChecker: Sendable {
         if context.moduleID == Self.aiAnalysisModuleID,
            isUnder(normalizedPath, anyOf: Self.aiAnalysisCacheRoots)
                || isUnder(normalizedPath, anyOf: Self.packageManagerCacheRoots) {
+            return .safe
+        }
+
+        // 7e. Audit inventory — the auditor may measure model stores and tool caches
+        //     so it can report them. Scan-only: cleanup of the same paths falls
+        //     through to the default deny unless another rule allows it.
+        if context.mode == .scan, context.moduleID == Self.assistantWatchlistModuleID,
+           isUnder(normalizedPath, anyOf: Self.assistantWatchlistScanRoots) {
             return .safe
         }
 
@@ -885,6 +896,17 @@ struct ProtectedPaths {
         "~/.claude/telemetry",
         "~/.claude/shell-snapshots",
         "~/.codex/log",
+        "~/.cache/ms-playwright",
+        "~/.cache/puppeteer",
+        "~/.cache/torch/inductor",
+    ]
+
+    /// Model stores and tool caches the disk auditor may measure. Scan-only:
+    /// nothing here becomes cleanable by being listed.
+    static let assistantWatchlistScanRoots: Set<String> = [
+        "~/.cache",
+        "~/.ollama/models",
+        "~/.lmstudio/models",
     ]
 
     /// Directory names that are generally safe to delete

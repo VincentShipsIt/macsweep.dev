@@ -518,7 +518,7 @@ final class AssistantCoordinator: ObservableObject {
     func submit(
         prompt: String,
         auditSnapshot: PassiveAuditSnapshot? = nil,
-        inlineInspector: ((AssistantScanPlan) async -> [AuditCandidate])? = nil
+        inlineInspector: ((AssistantScanPlan) async -> AssistantInlineInspection)? = nil
     ) async {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else { return }
@@ -538,19 +538,19 @@ final class AssistantCoordinator: ObservableObject {
         )
 
         currentPlan = plan
-        let candidates: [AuditCandidate]
+        let inspection: AssistantInlineInspection
         if let inlineInspector, (!plan.modules.isEmpty || !plan.customTargets.isEmpty) {
-            candidates = await inlineInspector(plan)
+            inspection = await inlineInspector(plan)
         } else {
-            candidates = []
+            inspection = AssistantInlineInspection()
         }
 
         messages.append(
             AssistantMessage(
                 role: .assistant,
-                text: plan.explanation,
+                text: [plan.explanation, inspection.failureSummary].compactMap { $0 }.joined(separator: "\n\n"),
                 plan: plan,
-                inlineCandidates: candidates
+                inlineCandidates: inspection.candidates
             )
         )
     }

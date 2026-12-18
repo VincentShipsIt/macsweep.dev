@@ -44,15 +44,17 @@ struct AssistantView: View {
         .cleanupReview(
             isPresented: $showingInlineReview,
             items: pendingInlineCandidates.compactMap { $0.toCleanupItem() },
-            disposition: .trash,
-            note: "Inline agent candidates are re-checked live by SafetyChecker and DeletionGuard before Trash.",
+            disposition: .forItems(pendingInlineCandidates.compactMap { $0.toCleanupItem() }),
+            note: "Inline agent candidates are re-checked live by SafetyChecker and DeletionGuard "
+                + "before any file changes.",
             onConfirm: {
-                let cleaned = pendingInlineCandidates
-                let result = await appState.cleanAuditCandidates(cleaned, confirmedLargeDeletion: true)
-                for candidate in cleaned {
-                    if let path = candidate.path {
-                        assistant.removeInlineCandidate(path: path)
-                    }
+                let requested = pendingInlineCandidates
+                guard let result = await appState.cleanAuditCandidates(requested, confirmedLargeDeletion: true)
+                else { return nil }
+                let cleaned = PassiveAuditService.cleanedPaths(
+                    items: requested.compactMap { $0.toCleanupItem() }, result: result)
+                for path in cleaned {
+                    assistant.removeInlineCandidate(path: path)
                 }
                 return result
             }
@@ -96,6 +98,8 @@ struct AssistantView: View {
                                 message: message,
                                 isScanning: appState.isScanning,
                                 onRunPlan: { plan in
+                                    // Plan results render in Smart Scan, not in the conversation.
+                                    appState.selectedFeature = .smartScan
                                     Task {
                                         await appState.runAssistantPlan(plan)
                                     }
@@ -110,7 +114,7 @@ struct AssistantView: View {
                                     showingInlineReview = true
                                 },
                                 onProtectCandidate: { candidate in
-                                    appState.protectAuditCandidate(candidate)
+                                    guard appState.protectAuditCandidate(candidate) else { return }
                                     if let path = candidate.path {
                                         assistant.removeInlineCandidate(path: path)
                                     }

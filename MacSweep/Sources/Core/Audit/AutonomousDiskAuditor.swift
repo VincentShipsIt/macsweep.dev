@@ -55,10 +55,13 @@ struct AutonomousDiskAuditor: Sendable {
     }
 
     private static let providerTimeout: TimeInterval = 300
+    private static let maximumChildrenPerRoot = 80
+    static let defaultReconnaissanceBudget: TimeInterval = 20
     static let defaultMinimumInterestingBytes: Int64 = 100 * 1_048_576 // 100 MiB
 
     let homeDirectory: URL
     let minimumInterestingBytes: Int64
+    let reconnaissanceBudget: TimeInterval
     let executableResolver: DiskAuditorExecutableResolver
     let commandRunner: DiskAuditorCommandRunner
     let checkerProvider: @Sendable () -> SafetyChecker
@@ -66,6 +69,7 @@ struct AutonomousDiskAuditor: Sendable {
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         minimumInterestingBytes: Int64 = AutonomousDiskAuditor.defaultMinimumInterestingBytes,
+        reconnaissanceBudget: TimeInterval = AutonomousDiskAuditor.defaultReconnaissanceBudget,
         executableResolver: @escaping DiskAuditorExecutableResolver = { Self.executablePath(for: $0) },
         commandRunner: @escaping DiskAuditorCommandRunner = { executable, arguments, timeout in
             try await ProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout)
@@ -74,6 +78,7 @@ struct AutonomousDiskAuditor: Sendable {
     ) {
         self.homeDirectory = homeDirectory
         self.minimumInterestingBytes = minimumInterestingBytes
+        self.reconnaissanceBudget = reconnaissanceBudget
         self.executableResolver = executableResolver
         self.commandRunner = commandRunner
         self.checkerProvider = checkerProvider
@@ -245,9 +250,7 @@ struct AutonomousDiskAuditor: Sendable {
             guard checker.validateForScan(url, moduleID: AssistantWatchlistModule.moduleID).isSafe else { continue }
 
             do {
-                let size = try await DevArtifactIO.runAsync {
-                    try await DiskAnalyzer.directorySize(at: url)
-                }
+                let size = try await DiskAnalyzer.directorySize(at: url)
                 guard size >= 50 * 1_048_576 else { continue } // >= 50 MiB
                 let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 let cleanupCheck = checker.validateForCleanup(
@@ -296,11 +299,16 @@ struct AutonomousDiskAuditor: Sendable {
         let fm = FileManager.default
         var measured: [MeasuredDirectory] = []
         var warnings: [String] = []
-        let deadline = ProcessInfo.processInfo.systemUptime + 20 // bounded reconnaissance budget
+        var unfinished: [String] = []
+        let deadline = ProcessInfo.processInfo.systemUptime + reconnaissanceBudget
 
         for root in searchRoots {
-            if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            if Task.isCancelled { break }
             guard fm.fileExists(atPath: root.path) else { continue }
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                unfinished.append(root.lastPathComponent)
+                continue
+            }
 
             let children: [URL]
             do {
@@ -315,8 +323,17 @@ struct AutonomousDiskAuditor: Sendable {
             }
 
             // Cap per-root entries so reconnaissance stays snappy on giant folders.
-            for child in children.prefix(80) {
-                if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            if children.count > Self.maximumChildrenPerRoot {
+                warnings.append(
+                    "Reconnaissance checked \(Self.maximumChildrenPerRoot) of \(children.count) items in "
+                        + "\(root.lastPathComponent).")
+            }
+            for child in children.prefix(Self.maximumChildrenPerRoot) {
+                if Task.isCancelled { break }
+                if ProcessInfo.processInfo.systemUptime >= deadline {
+                    unfinished.append(root.lastPathComponent)
+                    break
+                }
                 let standardized = child.standardizedFileURL.path
                 guard !coveredPaths.contains(standardized) else { continue }
                 guard let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]),
@@ -325,11 +342,16 @@ struct AutonomousDiskAuditor: Sendable {
                 guard !Self.isConversationHistory(standardized) else { continue }
                 guard checker.validateForScan(child, moduleID: AssistantWatchlistModule.moduleID).isSafe else { continue }
 
-                guard let size = try? await DevArtifactIO.runAsync({
-                    try await DiskAnalyzer.directorySize(at: child)
-                }), size >= minimumInterestingBytes else {
+                guard let measurement = try? await DiskAnalyzer.boundedDirectorySize(at: child, deadline: deadline)
+                else { continue }
+                guard measurement.isComplete else {
+                    // A partial size is a lower bound, so it is reported and never offered as a candidate.
+                    unfinished.append(
+                        "\(child.lastPathComponent) (at least \(measurement.bytes.formattedFileSize))")
                     continue
                 }
+                let size = measurement.bytes
+                guard size >= minimumInterestingBytes else { continue }
 
                 let sample = (try? fm.contentsOfDirectory(atPath: child.path))?
                     .prefix(6)
@@ -344,11 +366,25 @@ struct AutonomousDiskAuditor: Sendable {
             }
         }
 
+        if !unfinished.isEmpty {
+            warnings.append(
+                "Reconnaissance ran out of time before finishing: \(unfinished.joined(separator: ", ")).")
+        }
+
         let top = measured.sorted { $0.sizeBytes > $1.sizeBytes }.prefix(30)
         return (Array(top), warnings)
     }
 
     // MARK: - Local Read-Only Agent Audit (Claude CLI -> Codex CLI)
+
+    /// The agent only classifies the inventory in its prompt, so it gets no tools, no MCP
+    /// servers and no saved session. `--tools ""` disables every built-in tool.
+    static func claudeArguments(prompt: String) -> [String] {
+        [
+            "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+            "--json-schema", auditSchemaString, prompt,
+        ]
+    }
 
     private func runLocalAgent(prompt: String) async -> (payload: AgentPayload?, provider: String?, warning: String?) {
         var errors: [String] = []
@@ -357,7 +393,7 @@ struct AutonomousDiskAuditor: Sendable {
             do {
                 let result = try await commandRunner(
                     claude,
-                    ["-p", "--json-schema", Self.auditSchemaString, prompt],
+                    Self.claudeArguments(prompt: prompt),
                     Self.providerTimeout
                 )
                 if result.didSucceed, let payload = Self.parseAgentPayload(result.output) {

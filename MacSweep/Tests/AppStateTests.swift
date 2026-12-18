@@ -147,6 +147,47 @@ struct AppStateTests {
         #expect(state.scanResults == [finding])
         #expect(!state.isScanning)
     }
+
+    private func auditState(home: URL, paths: [String]) throws -> AppState {
+        let state = model()
+        let store = PassiveAuditCacheStore(fileURL: home.appending(path: "audit-cache.json"))
+        state.passiveAuditService = PassiveAuditService(cacheStore: store, homeDirectory: home)
+        let snapshot = PassiveAuditSnapshot(candidates: paths.map {
+            AuditCandidate(
+                path: $0, title: "Title", detail: "Detail", category: "Other", sizeBytes: 1_024,
+                tier: .needsReview, origin: .deterministic, moduleID: "large-files")
+        })
+        try store.save(snapshot)
+        state.auditSnapshot = snapshot
+        return state
+    }
+
+    @Test func pathsProtectedDuringAnAuditStayOutOfItsResult() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-race")
+        let paths = ["keep", "other"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let running = try #require(state.auditSnapshot)
+
+        state.isAuditing = true
+        #expect(state.protectAuditCandidate(running.candidates[0]))
+        // The audit that was already running finishes with the old finding and saves it.
+        try state.passiveAuditService.cacheStore.save(running)
+        state.publishAudit(running)
+
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[1]])
+        #expect(state.passiveAuditService.cacheStore.load()?.candidates.map(\.path) == [paths[1]])
+        #expect(state.pathsRemovedDuringAudit.isEmpty)
+    }
+
+    @Test func failedProtectionKeepsTheFindingAndReportsIt() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-protect-failed")
+        try Data([0xFF, 0xFE]).write(to: temp.url.appending(path: ".macsweepprotect"))
+        let state = try auditState(home: temp.url, paths: [temp.url.appending(path: "keep").path])
+        let finding = try #require(state.auditSnapshot?.candidates.first)
+        #expect(!state.protectAuditCandidate(finding))
+        #expect(state.auditSnapshot?.candidates.count == 1)
+        #expect(state.lastDeletionError != nil)
+    }
 }
 
 private struct FixtureModule: ScanModule {

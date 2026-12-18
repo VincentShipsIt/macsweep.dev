@@ -135,10 +135,14 @@ public struct MCPServer: Sendable {
                 let path = arguments["path"] as? String
                 let depth = min(6, max(1, arguments["depth"] as? Int ?? 2))
                 let minMB = max(0, arguments["min_size_mb"] as? Int ?? 50)
+                let (minBytes, overflow) = Int64(minMB).multipliedReportingOverflow(by: 1_048_576)
+                guard !overflow else {
+                    return toolError("'min_size_mb' is too large.")
+                }
                 let tree = try await headlessService.diskTree(
                     path: path,
                     depth: depth,
-                    minSize: Int64(minMB) * 1_048_576
+                    minSize: minBytes
                 )
                 return toolSuccess(encodeCodable(tree))
 
@@ -147,8 +151,9 @@ public struct MCPServer: Sendable {
                 return toolSuccess(encodeCodable(report))
 
             case "macsweep_dry_run":
-                let smartCare = arguments["smart_care"] as? Bool ?? true
                 let modules = arguments["modules"] as? [String]
+                // Explicit modules replace Smart Care; the selection rejects both together.
+                let smartCare = arguments["smart_care"] as? Bool ?? (modules == nil)
                 let plan = try await headlessService.prepareCleanup(
                     request: HeadlessSelectionRequest(moduleIDs: modules, smartCare: smartCare)
                 )
@@ -216,7 +221,7 @@ public struct MCPServer: Sendable {
                 "inputSchema": [
                     "type": "object",
                     "properties": [
-                        "smart_care": ["type": "boolean", "description": "Use the Smart Care safe default module set (default true)."],
+                        "smart_care": ["type": "boolean", "description": "Use the Smart Care safe default module set (default true unless modules are given)."],
                         "modules": ["type": "array", "items": ["type": "string"], "description": "Optional explicit module IDs."]
                     ]
                 ]

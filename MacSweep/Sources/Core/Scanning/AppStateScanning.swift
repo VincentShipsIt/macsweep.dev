@@ -108,7 +108,8 @@ extension AppState {
             return seen.insert(key).inserted
         }
     }
-    private func assistantResults(_ targets: [AssistantScanTarget]) async -> ([CleanupItem], [ModuleScanFailure]) {
+
+    func assistantResults(_ targets: [AssistantScanTarget]) async -> ([CleanupItem], [ModuleScanFailure]) {
         do {
             return (try await scanEngine.scanAssistantTargets(targets), [])
         } catch let partial as PartialModuleScanError {

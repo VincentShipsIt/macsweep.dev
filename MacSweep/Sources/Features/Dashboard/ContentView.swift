@@ -86,7 +86,7 @@ struct ContentView: View {
         .focused($isSidebarFocused)
         .defaultFocus($isSidebarFocused, allowsInitialSidebarFocus)
         .accessibilityLabel("Feature navigation")
-        .onChange(of: appState.selectedFeature) { _, newFeature in
+        .onChange(of: appState.selectedFeature, initial: true) { _, newFeature in
             if newFeature.section != .main && !isToolsExpanded {
                 isToolsExpanded = true
             }

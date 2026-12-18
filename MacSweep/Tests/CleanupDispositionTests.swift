@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MacSweepCore
 
@@ -47,5 +48,21 @@ struct CleanupDispositionTests {
         #expect(disposition.title == "Run Tool Cleanup")
         #expect(disposition.detail == "Runs the tool's own cleanup command.")
         #expect(disposition.icon == "terminal")
+    }
+
+    @Test(arguments: [
+        (["system-cache"], CleanupDisposition.permanent),
+        (["large-files"], .trash),
+        (["cloud-cleanup"], .localCloudCopy),
+        (["system-cache", "large-files"], .mixed),
+        ([], .trash)
+    ])
+    func describesWhatTheSelectedModulesDo(modules: [String], expected: CleanupDisposition) {
+        let items = modules.map {
+            CleanupItem(
+                id: UUID(), path: URL(fileURLWithPath: "/tmp/\($0)"), size: 1, type: .file,
+                module: $0, moduleName: $0)
+        }
+        #expect(CleanupDisposition.forItems(items).title == expected.title)
     }
 }

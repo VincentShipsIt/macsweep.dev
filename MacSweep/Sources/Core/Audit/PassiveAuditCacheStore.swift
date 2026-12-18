@@ -1,5 +1,16 @@
 import Foundation
 
+enum PassiveAuditCacheError: LocalizedError {
+    case protectedPathStillCached(underlying: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .protectedPathStillCached(let underlying):
+            return "The protection rule was saved, but the audit cache could not be updated: \(underlying)"
+        }
+    }
+}
+
 /// Persists the latest `PassiveAuditSnapshot` atomically on disk so launching
 /// MacSweep, opening the menu bar, or invoking `macsweep audit` shows ready
 /// findings immediately without forcing a fresh scan.
@@ -58,11 +69,13 @@ public struct PassiveAuditCacheStore: Sendable {
         }
     }
 
+    /// Removes `paths` from the persisted snapshot. Throws when the updated snapshot cannot be
+    /// written, because the stale entries would then come back on the next load.
     @discardableResult
-    public func removePaths(_ paths: Set<String>) -> PassiveAuditSnapshot? {
+    public func removePaths(_ paths: Set<String>) throws -> PassiveAuditSnapshot? {
         guard let current = load() else { return nil }
         let updated = current.removing(paths: paths)
-        try? save(updated)
+        try save(updated)
         return updated
     }
 

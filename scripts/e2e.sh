@@ -148,15 +148,27 @@ fi
 run_expect 4 "shred of a missing path exits not-found" shred "$FIXTURE_ROOT/does-not-exist" --yes
 
 # ------------------------------------------------------- local stdio MCP
+MCP_ERR="$FIXTURE_ROOT/mcp-stderr.txt"
 MCP_OUT="$(printf '%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | "$BIN" mcp 2>&1)"
-if [[ "$?" -eq 0 ]] && print -r -- "$MCP_OUT" | grep -Fq '"macsweep_audit_brief"'; then
+  | "$BIN" mcp 2>"$MCP_ERR")"
+MCP_STATUS=$?
+# stdout carries the protocol, so every line must be a JSON-RPC response.
+if [[ "$MCP_STATUS" -eq 0 ]] && print -r -- "$MCP_OUT" | python3 -c '
+import json, sys
+replies = [json.loads(line) for line in sys.stdin if line.strip()]
+assert [r.get("id") for r in replies] == [1, 2], "unexpected response ids"
+assert all(r.get("jsonrpc") == "2.0" and "result" in r for r in replies), "missing result"
+assert "serverInfo" in replies[0]["result"], "initialize returned no serverInfo"
+names = {tool["name"] for tool in replies[1]["result"]["tools"]}
+assert {"macsweep_audit_brief", "macsweep_dry_run", "macsweep_protect_path"} <= names, names
+' 2>>"$MCP_ERR"; then
   ok "mcp stdio server answers initialize and tools/list"
 else
   fail "mcp stdio server failed initialize/tools/list"
-  print -u2 -- "$MCP_OUT" | head -20
+  print -r -- "$MCP_OUT" | head -20 >&2
+  tail -20 "$MCP_ERR" >&2
 fi
 
 # ------------------------------------------------------------------- result

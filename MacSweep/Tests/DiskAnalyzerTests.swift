@@ -110,4 +110,13 @@ final class DiskAnalyzerTests {
         } catch is CancellationError {}
     }
 
+    @Test func boundedSizeSaysWhetherItFinished() async throws {
+        try write(9_000, to: "nested/file.bin")
+        let full = try await DiskAnalyzer.boundedDirectorySize(at: root, deadline: .infinity)
+        #expect(full.isComplete)
+        #expect(full.bytes >= 9_000)
+        let cut = try await DiskAnalyzer.boundedDirectorySize(at: root, deadline: 0)
+        #expect(!cut.isComplete)
+        #expect(cut.bytes < full.bytes)
+    }
 }

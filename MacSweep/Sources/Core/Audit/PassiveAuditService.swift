@@ -49,8 +49,8 @@ public struct PassiveAuditService: Sendable {
         self.homeDirectory = homeDirectory
     }
 
-    /// Returns the cached snapshot when fresh (unless `forceRefresh` is true),
-    /// otherwise runs a passive audit and persists the new snapshot.
+    /// Returns the cached snapshot when fresh (unless `forceRefresh` is true, or an agent
+    /// audit is requested and the cached one ran without an agent), otherwise runs a passive audit and persists the new snapshot.
     public func loadOrAudit(
         forceRefresh: Bool = false,
         includeAgent: Bool = false,
@@ -58,10 +58,16 @@ public struct PassiveAuditService: Sendable {
     ) async -> PassiveAuditSnapshot {
         if !forceRefresh,
            let cached = cacheStore.load(),
-           !cached.isStale(maxAge: maxAge) {
+           Self.canServe(cached, includeAgent: includeAgent, maxAge: maxAge) {
             return cached
         }
         return await runAudit(includeAgent: includeAgent)
+    }
+
+    static func canServe(
+        _ cached: PassiveAuditSnapshot, includeAgent: Bool, maxAge: TimeInterval
+    ) -> Bool {
+        !cached.isStale(maxAge: maxAge) && (!includeAgent || cached.agentProvider != nil)
     }
 
     /// Runs a full bounded passive disk audit and persists it atomically.
@@ -120,6 +126,7 @@ public struct PassiveAuditService: Sendable {
                 tier: tier,
                 origin: .deterministic,
                 moduleID: item.module,
+                moduleName: item.moduleName,
                 destinationFeature: Self.destinationFeature(for: item.module),
                 regeneratesAutomatically: Self.readyModuleIDs.contains(item.module),
                 isDirectory: item.type == .directory,
@@ -190,7 +197,9 @@ public struct PassiveAuditService: Sendable {
             ))
         }
 
-        let sortedCandidates = candidates.sorted { lhs, rhs in
+        // Loaded after the scans so a rule added while they ran still applies.
+        let userRules = UserProtectionRules.load(homeURL: homeDirectory)
+        let sortedCandidates = Self.excludingUserRuled(candidates, rules: userRules).sorted { lhs, rhs in
             if lhs.tier != rhs.tier {
                 let order: [AuditTier] = [.readyToClean, .needsReview, .environment]
                 return (order.firstIndex(of: lhs.tier) ?? 9) < (order.firstIndex(of: rhs.tier) ?? 9)
@@ -222,7 +231,11 @@ public struct PassiveAuditService: Sendable {
             durationSeconds: duration
         )
 
-        try? cacheStore.save(snapshot)
+        do {
+            try cacheStore.save(snapshot)
+        } catch {
+            Log.scanError("Failed to save passive audit cache: \(error.localizedDescription)")
+        }
         LastScanStore.shared.lastScan = ScanSummary(
             date: snapshot.generatedAt,
             bytesFound: snapshot.totalReclaimableBytes,
@@ -236,15 +249,21 @@ public struct PassiveAuditService: Sendable {
     /// cached audit queue so the user is never asked about it again.
     public func protectPathForever(_ path: String) throws -> PassiveAuditSnapshot? {
         let store = UserProtectionRuleStore(homeURL: homeDirectory)
-        var document = (try? store.load(.protect)) ?? UserProtectionRuleDocument.empty(kind: .protect, homeURL: homeDirectory)
+        // A missing file loads as empty. An unreadable one must throw: rewriting it would drop its rules.
+        var document = try store.load(.protect)
         var entries = document.entries
-        let pattern = Self.normalizedRulePattern(for: path, home: homeDirectory)
+        let resolvedPath = Self.expandingHome(path, home: homeDirectory)
+        let pattern = Self.normalizedRulePattern(for: resolvedPath, home: homeDirectory)
         if !entries.contains(where: { !$0.isException && $0.pattern == pattern }) {
             entries.append(UserProtectionRuleDocument.Entry(pattern: pattern, isException: false))
             try document.replaceEntries(entries)
             try store.save(document)
         }
-        return cacheStore.removePaths([path])
+        do {
+            return try cacheStore.removePaths([resolvedPath])
+        } catch {
+            throw PassiveAuditCacheError.protectedPathStillCached(underlying: error.localizedDescription)
+        }
     }
 
     /// Cleans a reviewed selection of `AuditCandidate`s through `ScanEngine`,
@@ -264,14 +283,38 @@ public struct PassiveAuditService: Sendable {
             confirmedLargeDeletion: confirmedLargeDeletion
         )
         if !dryRun {
-            let cleanedPaths = Set(
-                items
-                    .filter { result.errors.failure(affecting: $0) == nil }
-                    .map { $0.path.path }
-            )
-            _ = cacheStore.removePaths(cleanedPaths)
+            do {
+                try cacheStore.removePaths(Self.cleanedPaths(items: items, result: result))
+            } catch {
+                // The files are already cleaned, so a cache failure must not read as a cleanup failure.
+                Log.scanError("Failed to drop cleaned paths from audit cache: \(error.localizedDescription)")
+            }
         }
         return result
+    }
+
+    /// Paths from `items` that `result` did not report a failure for.
+    static func cleanedPaths(items: [CleanupItem], result: CleanupResult) -> Set<String> {
+        Set(items.filter { result.errors.failure(affecting: $0) == nil }.map { $0.path.path })
+    }
+
+    /// Drops findings the user already protected or ignored.
+    static func excludingUserRuled(
+        _ candidates: [AuditCandidate], rules: UserProtectionRules
+    ) -> [AuditCandidate] {
+        candidates.filter { candidate in
+            guard let path = candidate.path else { return true }
+            switch rules.decision(for: path) {
+            case .ignored, .protected: return false
+            case .none, .loadFailed: return true
+            }
+        }
+    }
+
+    private static func expandingHome(_ path: String, home: URL) -> String {
+        if path == "~" { return home.path }
+        guard path.hasPrefix("~/") else { return path }
+        return home.appending(path: String(path.dropFirst(2))).path
     }
 
     private static func normalizedRulePattern(for path: String, home: URL) -> String {
