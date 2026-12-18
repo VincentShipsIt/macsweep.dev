@@ -10,6 +10,8 @@ struct AuditQueueView: View {
     @State private var deselectedReadyIDs: Set<AuditCandidate.ID> = []
     @State private var pendingCandidatesToClean: [AuditCandidate] = []
     @State private var showingCleanupReview = false
+    @State private var agentReview: AgentCleanupReview?
+    @State private var showingAgentCleanupReview = false
     @State private var showFDABanner = true
     @State private var snapshotOverride: PassiveAuditSnapshot?
 
@@ -59,6 +61,12 @@ struct AuditQueueView: View {
             if let snapshot = activeSnapshot {
                 queueList(for: snapshot)
             } else {
+                if appState.hasAgentCleanupActivity {
+                    List { AgentCleanupRequestsSection(onReview: reviewAgentRequest) }
+                        .listStyle(.inset)
+                        .macSweepListSurface()
+                        .frame(maxHeight: 280)
+                }
                 emptyInitialState
             }
         }
@@ -103,10 +111,40 @@ struct AuditQueueView: View {
                 return result
             }
         )
+        .cleanupReview(
+            isPresented: $showingAgentCleanupReview,
+            items: agentReview?.items ?? [],
+            disposition: .forItems(agentReview?.items ?? []),
+            note: agentReviewNote,
+            onConfirm: {
+                guard let agentReview else { return nil }
+                return await appState.approveAgentCleanup(agentReview)
+            }
+        )
+        .onChange(of: showingAgentCleanupReview) { _, isPresented in
+            if !isPresented { agentReview = nil }
+        }
         .onChange(of: showingCleanupReview) { _, isPresented in
             if !isPresented {
                 pendingCandidatesToClean = []
             }
+        }
+    }
+
+    // MARK: - Agent Requests
+
+    private var agentReviewNote: String {
+        let skipped = agentReview?.skipped.count ?? 0
+        let base = "An agent suggested this. MacSweep just scanned again, and these items are unchanged since the agent's scan."
+        guard skipped > 0 else { return base }
+        return base + " \(skipped) other \(skipped == 1 ? "item" : "items") will be skipped."
+    }
+
+    private func reviewAgentRequest(_ plan: AgentCleanupPlan) {
+        Task {
+            guard let review = await appState.prepareAgentCleanup(plan) else { return }
+            agentReview = review
+            showingAgentCleanupReview = true
         }
     }
 
@@ -146,6 +184,10 @@ struct AuditQueueView: View {
                         detail: snapshot.warnings.prefix(2).joined(separator: " • ")
                     )
                 }
+            }
+
+            if snapshotOverride == nil, appState.hasAgentCleanupActivity {
+                AgentCleanupRequestsSection(onReview: reviewAgentRequest)
             }
 
             if !readyCandidates.isEmpty {

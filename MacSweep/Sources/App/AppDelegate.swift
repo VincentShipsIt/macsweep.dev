@@ -20,6 +20,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
 
+        appState.startMonitoringAgentCleanupRequests { [weak self] plan in
+            // Don't pull someone off a page they are using; the sidebar badge
+            // and the notification still show the request.
+            if !NSApplication.shared.isActive { self?.appState.selectedFeature = .auditQueue }
+            NotificationManager.shared.sendAgentCleanupRequest(plan)
+        }
+
         // Observe window visibility changes
         windowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
@@ -35,6 +42,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         appState.refreshFullDiskAccess()
+        appState.refreshAgentCleanupRequests()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

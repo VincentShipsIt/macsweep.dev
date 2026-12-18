@@ -29,6 +29,16 @@ final class AppState: ObservableObject {
     /// recorded them, so they are dropped from its result.
     var pathsRemovedDuringAudit: Set<String> = []
 
+    // MARK: - Agent Cleanup Requests
+    @Published var agentCleanupRequests: [AgentCleanupPlan] = []
+    @Published var agentCleanupNotice: AgentCleanupNotice?
+    /// The request being scanned again before review.
+    @Published var preparingAgentCleanupID: AgentCleanupPlan.ID?
+    var agentCleanupExecutor: AgentCleanupExecutor { makeAgentCleanupExecutor() }
+    var agentCleanupMonitor: AgentCleanupRequestMonitor?
+    var onNewAgentCleanupRequest: ((AgentCleanupPlan) -> Void)?
+    private let makeAgentCleanupExecutor: () -> AgentCleanupExecutor
+
     // MARK: - Disk Usage
     @Published var diskUsage: DiskUsage?
 
@@ -82,6 +92,8 @@ final class AppState: ObservableObject {
         assistant: AssistantCoordinator? = nil,
         cleanupPerformanceStore: CleanupPerformanceStore = .shared,
         passiveAuditService: PassiveAuditService = PassiveAuditService(),
+        // Built per use so a changed deletion limit in Settings applies.
+        agentCleanupExecutor: @escaping () -> AgentCleanupExecutor = { AgentCleanupExecutor() },
         diskUsageProvider: @escaping @Sendable () async -> DiskUsage? = { await DiskUsage.current() },
         cleanupOperation: (([CleanupItem], Bool, Bool) async throws -> CleanupResult)? = nil
     ) {
@@ -90,6 +102,7 @@ final class AppState: ObservableObject {
         self.assistant = assistant ?? AssistantCoordinator()
         self.cleanupPerformanceStore = cleanupPerformanceStore
         self.passiveAuditService = passiveAuditService
+        self.makeAgentCleanupExecutor = agentCleanupExecutor
         self.diskUsageProvider = diskUsageProvider
         self.cleanupOperation = cleanupOperation
         cleanupPerformanceHistory = cleanupPerformanceStore.history

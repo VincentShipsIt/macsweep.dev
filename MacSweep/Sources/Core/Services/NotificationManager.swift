@@ -54,6 +54,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.add(request)
     }
 
+    /// Leaves out the agent's own words, so a notification never carries text
+    /// MacSweep didn't write.
+    func sendAgentCleanupRequest(_ plan: AgentCleanupPlan) {
+        let content = UNMutableNotificationContent()
+        content.title = "An agent wants to clean up"
+        content.body = "\(plan.items.count) \(plan.items.count == 1 ? "item" : "items"), "
+            + "\(plan.totalBytes.formattedFileSize). Nothing is removed until you review it in the Queue."
+        content.sound = .default
+        center.add(UNNotificationRequest(
+            identifier: "agent-cleanup-\(plan.id.uuidString)", content: content, trigger: nil))
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void

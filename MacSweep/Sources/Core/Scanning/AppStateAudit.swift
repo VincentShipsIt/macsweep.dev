@@ -62,7 +62,7 @@ extension AppState {
         }
     }
 
-    private func dropFromAudit(_ paths: Set<String>) {
+    func dropFromAudit(_ paths: Set<String>) {
         if isAuditing { pathsRemovedDuringAudit.formUnion(paths) }
         // Memory first: after a failed cache write the file still lists paths already removed here.
         auditSnapshot = (auditSnapshot ?? passiveAuditService.cachedSnapshot())?.removing(paths: paths)

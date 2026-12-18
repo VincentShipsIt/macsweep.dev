@@ -153,7 +153,7 @@ struct AgentCleanupPlanStoreTests {
 
 struct AgentCleanupExecutorTests {
     /// Three files, a saved and requested plan for them, and the executor.
-    private final class Fixture {
+    fileprivate final class Fixture {
         let root: URL
         let folder: URL
         let store: AgentCleanupPlanStore
@@ -313,5 +313,108 @@ struct AgentCleanupExecutorTests {
         #expect(review.items.isEmpty)
         _ = try await fixture.executor.execute(review)
         #expect(FileManager.default.fileExists(atPath: outside.path))
+    }
+}
+
+/// The person's side: what the app shows and does when an agent asks.
+@MainActor
+struct AgentCleanupApprovalTests {
+    private typealias Fixture = AgentCleanupExecutorTests.Fixture
+
+    private func state(for fixture: Fixture) -> AppState {
+        let executor = fixture.executor
+        return AppState(
+            initialFullDiskAccess: true, scanEngine: ScanEngine(modules: []),
+            assistant: AssistantCoordinator(automaticallyReload: false),
+            cleanupPerformanceStore: CleanupPerformanceStore(
+                defaults: UserDefaults(suiteName: "AgentCleanupApprovalTests.\(UUID())")!),
+            agentCleanupExecutor: { executor },
+            diskUsageProvider: { nil })
+    }
+
+    @Test func waitingRequestIsAnnouncedOnceAndRemovesNothing() async throws {
+        let fixture = try await Fixture()
+        let state = state(for: fixture)
+        state.refreshAgentCleanupRequests()
+        #expect(state.agentCleanupRequests.isEmpty, "nothing is read before launch starts monitoring")
+
+        var announced: [UUID] = []
+        state.startMonitoringAgentCleanupRequests { announced.append($0.id) }
+        state.refreshAgentCleanupRequests()
+        #expect(announced == [fixture.plan.id])
+        #expect(state.agentCleanupRequests.map(\.id) == [fixture.plan.id])
+        #expect(fixture.remaining == ["a", "b", "c"])
+    }
+
+    @Test func requestMadeWhileTheAppIsOpenAppears() async throws {
+        let fixture = try await Fixture()
+        try fixture.store.decline(id: fixture.plan.id)
+        let state = state(for: fixture)
+        let second = AgentCleanupPlan(
+            modules: fixture.plan.modules, items: fixture.plan.items)
+        try fixture.store.save(second)
+
+        await confirmation { announced in
+            await withCheckedContinuation { continuation in
+                state.startMonitoringAgentCleanupRequests { _ in
+                    announced()
+                    continuation.resume()
+                }
+                #expect(state.agentCleanupRequests.isEmpty)
+                #expect(throws: Never.self) { try fixture.store.request(id: second.id, reason: nil) }
+            }
+        }
+        #expect(state.agentCleanupRequests.map(\.id) == [second.id])
+    }
+
+    @Test func reviewRemovesNothingUntilApproved() async throws {
+        let fixture = try await Fixture()
+        let state = state(for: fixture)
+        state.startMonitoringAgentCleanupRequests { _ in }
+        let review = try #require(await state.prepareAgentCleanup(fixture.plan))
+        #expect(review.items.count == 3)
+        #expect(fixture.remaining == ["a", "b", "c"])
+        #expect(state.agentCleanupRequests.count == 1, "closing the review leaves the request waiting")
+
+        #expect(await state.approveAgentCleanup(review) != nil)
+        #expect(fixture.remaining.isEmpty)
+        #expect(state.agentCleanupRequests.isEmpty)
+        #expect(state.agentCleanupNotice?.isError == false)
+        #expect(state.lastCleanup != nil)
+
+        #expect(await state.approveAgentCleanup(review) == nil, "a plan runs once")
+        #expect(state.agentCleanupNotice?.isError == true)
+    }
+
+    @Test func declinedRequestCannotRunAfterwards() async throws {
+        let fixture = try await Fixture()
+        let state = state(for: fixture)
+        state.startMonitoringAgentCleanupRequests { _ in }
+        let review = try #require(await state.prepareAgentCleanup(fixture.plan))
+        state.declineAgentCleanup(fixture.plan)
+        #expect(state.agentCleanupRequests.isEmpty)
+        #expect(await state.approveAgentCleanup(review) == nil)
+        #expect(fixture.remaining == ["a", "b", "c"])
+    }
+
+    @Test func outOfDateRequestIsClosedWithoutAReview() async throws {
+        let fixture = try await Fixture()
+        let state = state(for: fixture)
+        state.startMonitoringAgentCleanupRequests { _ in }
+        for name in fixture.remaining { try Data(count: 999).write(to: fixture.url(name)) }
+        #expect(await state.prepareAgentCleanup(fixture.plan) == nil)
+        #expect(state.agentCleanupRequests.isEmpty)
+        #expect(state.agentCleanupNotice?.isError == false)
+        #expect(fixture.remaining == ["a", "b", "c"])
+    }
+
+    @Test func failedRescanKeepsTheRequestWaiting() async throws {
+        let fixture = try await Fixture()
+        let state = state(for: fixture)
+        state.startMonitoringAgentCleanupRequests { _ in }
+        try Data().write(to: fixture.root.appendingPathComponent("scan-fails"))
+        #expect(await state.prepareAgentCleanup(fixture.plan) == nil)
+        #expect(state.agentCleanupNotice?.isError == true)
+        #expect(state.agentCleanupRequests.count == 1)
     }
 }
