@@ -22,6 +22,7 @@ struct AgentCleanupRequestsSection: View {
                         title: notice.isError ? "Agent Cleanup Problem" : "Agent Cleanup Finished",
                         detail: notice.message
                     )
+                    Spacer()
                     Button("Dismiss") { appState.agentCleanupNotice = nil }
                         .buttonStyle(.borderless)
                 }
@@ -38,7 +39,7 @@ struct AgentCleanupRequestsSection: View {
         let isPreparing = appState.preparingAgentCleanupID == plan.id
         let modules = Array(Set(plan.items.map(\.moduleName))).sorted().joined(separator: ", ")
         return HStack(spacing: 12) {
-            DashboardRowIcon(systemName: "bubble.left.and.sparkles", tint: MacSweepTheme.accent)
+            DashboardRowIcon(systemName: "bubble.left.and.text.bubble.right", tint: MacSweepTheme.accent)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(plan.items.count) \(plan.items.count == 1 ? "item" : "items") · \(plan.totalBytes.formattedFileSize)")

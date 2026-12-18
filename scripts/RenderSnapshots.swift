@@ -190,7 +190,20 @@ struct SnapshotRenderer {
 
         let protectedArtifact = developerActivityFixture()
 
+        let agentRequestState = AppState(initialFullDiskAccess: true)
+        var agentPlan = AgentCleanupPlan(
+            createdAt: sampleBaseDate, modules: ["trash-bins"], items: trashItems.map { .init($0) })
+        agentPlan.reason = "These were deleted more than a week ago and the disk is nearly full."
+        agentRequestState.agentCleanupRequests = [agentPlan]
+        agentRequestState.agentCleanupNotice = AgentCleanupNotice(
+            isError: false, message: "Removed 3 items (1.2 GB). 1 item was skipped.")
+
         return developerStateVariants(size: size) + [
+            ("agent-cleanup-request", wrap(AuditQueueView(), appState: agentRequestState)),
+            ("background-audit-settings", wrap(
+                Form { BackgroundAuditSettingsSection() }.formStyle(.grouped),
+                appState: AppState(initialFullDiskAccess: true)
+            )),
             ("audit-queue-results", wrap(
                 AuditQueueView(snapshot: sampleAuditSnapshot()),
                 appState: AppState(initialFullDiskAccess: true)

@@ -93,7 +93,7 @@ struct AuditQueueView: View {
                 Button {
                     appState.selectedFeature = .assistant
                 } label: {
-                    Label("Ask Agent", systemImage: "bubble.left.and.sparkles")
+                    Label("Ask Agent", systemImage: "bubble.left.and.text.bubble.right")
                 }
                 .help("Open Agent console")
             }
