@@ -96,6 +96,7 @@ extension AppState {
     @discardableResult
     func protectAuditCandidate(_ candidate: AuditCandidate) -> Bool {
         guard let path = candidate.path else { return false }
+        lastDeletionError = nil
         do {
             _ = try passiveAuditService.protectPathForever(path)
         } catch let error as PassiveAuditCacheError {

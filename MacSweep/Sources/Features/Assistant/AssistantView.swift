@@ -90,6 +90,12 @@ struct AssistantView: View {
 
     private var conversationColumn: some View {
         VStack(spacing: 0) {
+            if let deletionError = appState.lastDeletionError {
+                MacSweepErrorBanner(message: deletionError) {
+                    appState.lastDeletionError = nil
+                }
+            }
+
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
