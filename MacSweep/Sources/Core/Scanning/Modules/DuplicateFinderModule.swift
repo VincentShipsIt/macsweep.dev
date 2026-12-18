@@ -174,20 +174,28 @@ struct DuplicateFinderModule: ScanModule {
             }
         }
 
+        // A cancelled hash reads like an unreadable file above, so a group could be
+        // missing members here.
+        if Task.isCancelled { return [] }
+
         return hashGroups.compactMap { (hash, urls) -> DuplicateGroup? in
             guard urls.count > 1 else { return nil }
 
             let files = urls.compactMap { url -> DuplicateFile? in
+                // The scan cached the old size; ask the disk again so a file that
+                // changed after hashing drops out.
+                var url = url
+                url.removeAllCachedResourceValues()
                 guard let values = try? url.scanResourceValues(forKeys: [
                     .fileSizeKey,
                     .creationDateKey,
                     .contentModificationDateKey
-                ]) else { return nil }
+                ]), values.fileSize.map(Int64.init) == size else { return nil }
 
                 return DuplicateFile(
                     id: UUID(),
                     path: url,
-                    size: Int64(values.fileSize ?? 0),
+                    size: size,
                     createdDate: values.creationDate ?? Date(),
                     modifiedDate: values.contentModificationDate ?? Date()
                 )
@@ -210,20 +218,13 @@ struct DuplicateFinderModule: ScanModule {
 
         do {
             if size < 1_048_576 {
-                return try fullHash(url, size: size)
+                return try streamingFullHash(url, size: size)
             } else {
                 return try partialHash(url, size: size)
             }
         } catch {
             return nil
         }
-    }
-
-    private func fullHash(_ url: URL, size: Int64) throws -> String {
-        let data = try Data(contentsOf: url)
-        guard data.count == size else { throw CocoaError(.fileReadUnknown) }
-        let hash = SHA256.hash(data: data)
-        return hash.map { String(format: "%02x", $0) }.joined()
     }
 
     /// Full-content SHA-256 read in chunks, so confirming a large-file duplicate
@@ -241,8 +242,11 @@ struct DuplicateFinderModule: ScanModule {
         // `read(upToCount:)`, never `readData(ofLength:)`: the latter reports read
         // errors as an Objective-C exception, which Swift cannot catch.
         while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
-            hasher.update(data: chunk)
+            try Task.checkCancellation()
             total += Int64(chunk.count)
+            // Stop as soon as a growing file passes its scanned size.
+            guard total <= size else { break }
+            hasher.update(data: chunk)
         }
         guard total == size else { throw CocoaError(.fileReadUnknown) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
