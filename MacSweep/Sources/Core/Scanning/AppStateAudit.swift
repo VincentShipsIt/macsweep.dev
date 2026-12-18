@@ -22,10 +22,21 @@ extension AppState {
     ) async {
         auditSnapshot = auditSnapshot.map(passiveAuditService.applyingCurrentRules)
             ?? passiveAuditService.cachedSnapshot()
-        if let snapshot = auditSnapshot, !snapshot.isStale(maxAge: maxAge) {
-            return
+        if let snapshot = auditSnapshot {
+            // A plain refresh would replace what the last scheduled agent pass found.
+            let limit = snapshot.agentProvider == nil ? maxAge : max(maxAge, BackgroundAudit.agentInterval)
+            if !snapshot.isStale(maxAge: limit) { return }
         }
         await refreshPassiveAudit(includeAgent: includeAgent)
+    }
+
+    /// Picks up an audit that a background run or the CLI finished since this one was shown.
+    func loadNewerCachedAudit() {
+        guard !isAuditing, let cached = passiveAuditService.cachedSnapshot() else { return }
+        if let shown = auditSnapshot, shown.generatedAt >= cached.generatedAt { return }
+        // The user may have removed some of these while that audit ran.
+        let missing = cached.candidates.compactMap(\.path).filter { !FileManager.default.fileExists(atPath: $0) }
+        auditSnapshot = cached.removing(paths: Set(missing))
     }
 
     /// Runs a passive disk audit and updates the persisted cleanup cache.

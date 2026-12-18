@@ -29,10 +29,10 @@ struct CacheAnalyzer {
 
     init(
         executableResolver: @escaping CacheAnalyzerExecutableResolver = {
-            CacheAnalyzer.executablePath(for: $0)
+            AgentCLI.path(for: $0)
         },
         commandRunner: @escaping CacheAnalyzerCommandRunner = { executable, arguments, timeout in
-            try await ProcessRunner.run(
+            try await AgentCLI.run(
                 executable: executable,
                 arguments: arguments,
                 timeout: timeout
@@ -507,17 +507,6 @@ struct CacheAnalyzer {
     }
 
     // MARK: - Shell helper
-
-    private static func executablePath(for command: String) -> String? {
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        for directory in path.split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent(command).path
-            if FileManager.default.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        return nil
-    }
 
     private func runProvider(
         _ provider: String,

@@ -1,7 +1,19 @@
 import SwiftUI
 import AppKit
 
+/// launchd starts the app's own executable with `--background-audit`, so the audit uses the app's
+/// Full Disk Access. That run never creates a window or an `NSApplication`.
 @main
+enum MacSweepMain {
+    static func main() {
+        guard CommandLine.arguments.contains(BackgroundAudit.launchArgument) else {
+            MacSweepApp.main()
+            return
+        }
+        BackgroundAudit.runAndExit()
+    }
+}
+
 struct MacSweepApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false

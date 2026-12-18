@@ -181,6 +181,17 @@ struct PassiveAuditTests {
         #expect(arguments.last == "PROMPT")
     }
 
+    @Test func codexAuditsCannotReadFiles() {
+        let arguments = AutonomousDiskAuditor.codexArguments(
+            prompt: "PROMPT", schema: URL(filePath: "/tmp/schema"), output: URL(filePath: "/tmp/output"))
+        #expect(arguments.contains("--ignore-user-config"))
+        #expect(arguments.contains("--ephemeral"))
+        for feature in ["shell_tool", "view_image", "apps"] {
+            #expect(arguments.contains("features.\(feature)=false"))
+        }
+        #expect(arguments.last == "PROMPT")
+    }
+
     @Test func exhaustedReconnaissanceReportsWhatItDidNotMeasure() async throws {
         let tempDir = try TempTestDirectory(prefix: "macsweep-recon-budget")
         let cache = tempDir.url.appending(path: "Library/Caches/Big")

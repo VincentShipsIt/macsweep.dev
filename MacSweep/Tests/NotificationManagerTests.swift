@@ -40,6 +40,15 @@ struct NotificationManagerTests {
         for _ in 0..<1_000 where !opened { await Task.yield() }
         #expect(opened)
     }
+
+    @Test func backgroundAuditReportsWhetherTheNotificationWasAccepted() async {
+        let center = FixtureNotificationCenter()
+        let manager = NotificationManager(center: center)
+        #expect(await manager.sendBackgroundAuditReady(bytes: 2_000_000_000))
+        #expect(center.requests.first?.content.body.contains("until you review it") == true)
+        center.addError = CocoaError(.userCancelled)
+        #expect(await manager.sendBackgroundAuditReady(bytes: 2_000_000_000) == false)
+    }
 }
 
 private final class FixtureNotificationCenter: ScanNotificationCenter {
@@ -50,5 +59,9 @@ private final class FixtureNotificationCenter: ScanNotificationCenter {
         authorization = options
         completion(true, nil)
     }
-    func add(_ request: UNNotificationRequest) { requests.append(request) }
+    var addError: Error?
+    func add(_ request: UNNotificationRequest, completion: ((Error?) -> Void)?) {
+        requests.append(request)
+        completion?(addError)
+    }
 }

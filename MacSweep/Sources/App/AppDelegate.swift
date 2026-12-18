@@ -43,6 +43,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         appState.refreshFullDiskAccess()
         appState.refreshAgentCleanupRequests()
+        appState.loadNewerCachedAudit()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

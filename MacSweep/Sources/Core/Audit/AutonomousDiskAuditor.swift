@@ -70,9 +70,9 @@ struct AutonomousDiskAuditor: Sendable {
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         minimumInterestingBytes: Int64 = AutonomousDiskAuditor.defaultMinimumInterestingBytes,
         reconnaissanceBudget: TimeInterval = AutonomousDiskAuditor.defaultReconnaissanceBudget,
-        executableResolver: @escaping DiskAuditorExecutableResolver = { Self.executablePath(for: $0) },
+        executableResolver: @escaping DiskAuditorExecutableResolver = { AgentCLI.path(for: $0) },
         commandRunner: @escaping DiskAuditorCommandRunner = { executable, arguments, timeout in
-            try await ProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout)
+            try await AgentCLI.run(executable: executable, arguments: arguments, timeout: timeout)
         },
         checkerProvider: @escaping @Sendable () -> SafetyChecker = { SafetyChecker() }
     ) {
@@ -395,6 +395,25 @@ struct AutonomousDiskAuditor: Sendable {
         ]
     }
 
+    /// The read-only sandbox still lets Codex open files, so the tools that can
+    /// are off, along with the person's own MCP servers and hooks. A version that
+    /// doesn't know these options refuses to run instead of running with more access.
+    static func codexArguments(prompt: String, schema: URL, output: URL) -> [String] {
+        [
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox", "read-only",
+            "--ignore-user-config",
+            "-c", "features.shell_tool=false",
+            "-c", "features.view_image=false",
+            "-c", "features.apps=false",
+            "--ephemeral",
+            "--output-schema", schema.path,
+            "-o", output.path,
+            prompt,
+        ]
+    }
+
     private func runLocalAgent(prompt: String) async -> (payload: AgentPayload?, provider: String?, warning: String?) {
         var errors: [String] = []
 
@@ -427,15 +446,7 @@ struct AutonomousDiskAuditor: Sendable {
                 try Self.auditSchemaString.write(to: schemaURL, atomically: true, encoding: .utf8)
                 let result = try await commandRunner(
                     codex,
-                    [
-                        "exec",
-                        "--skip-git-repo-check",
-                        "--sandbox", "read-only",
-                        "--ephemeral",
-                        "--output-schema", schemaURL.path,
-                        "-o", outputURL.path,
-                        prompt,
-                    ],
+                    Self.codexArguments(prompt: prompt, schema: schemaURL, output: outputURL),
                     Self.providerTimeout
                 )
                 let text = (try? String(contentsOf: outputURL, encoding: .utf8)) ?? result.output
@@ -620,16 +631,5 @@ struct AutonomousDiskAuditor: Sendable {
             if component == ".claude", components[index + 1] == "projects" { return true }
         }
         return false
-    }
-
-    private static func executablePath(for command: String) -> String? {
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        for directory in path.split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent(command).path
-            if FileManager.default.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        return nil
     }
 }
