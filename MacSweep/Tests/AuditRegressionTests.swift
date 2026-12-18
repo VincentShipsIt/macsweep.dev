@@ -129,6 +129,33 @@ struct AuditRegressionTests {
         #expect(String(decoding: encoded, as: UTF8.self).contains("observedAvailableChange"))
     }
 
+    @Test func overlapCheckKeepsSiblingsAndDropsOnlyCoveredTargets() {
+        let root = URL(fileURLWithPath: "/tmp/overlap")
+        func item(_ path: String, _ type: CleanupItem.ItemType) -> CleanupItem {
+            CleanupItem(id: UUID(), path: root.appending(path: path), size: 1, type: type, module: "m", moduleName: "M")
+        }
+        let kept = [
+            item("a", .directory), item("ab", .directory), item("f", .file), item("g/deep/file", .file)
+        ]
+        let covered = [item("a/b/c", .file), item("a/b", .directory), item("f", .file)]
+        // Only a directory covers what is below it.
+        let belowFile = item("f/child", .file)
+        let selected = (covered + kept + [belowFile]).withoutOverlappingTargets()
+        #expect(Set(selected.map(\.path)) == Set((kept + [belowFile]).map(\.path)))
+        #expect(selected.count == 5)
+    }
+
+    /// A whole-home duplicate scan returns hundreds of thousands of items; comparing
+    /// every pair left the dry run busy for over half an hour.
+    @Test(.timeLimit(.minutes(1))) func overlapCheckHandlesWholeHomeScans() {
+        let items = (0..<100_000).map { index in
+            CleanupItem(
+                id: UUID(), path: URL(fileURLWithPath: "/tmp/overlap/folder-\(index % 500)/file-\(index)"),
+                size: 1, type: .file, module: "duplicates", moduleName: "Fixture")
+        }
+        #expect(items.withoutOverlappingTargets().count == items.count)
+    }
+
     @Test func emptyAndIncompleteMalwareAuditsNeverClaimClean() {
         #expect(!ScanResult(scannedAt: Date(), totalScanned: 0, findings: []).isClean)
         let partial = ScanResult(scannedAt: Date(), totalScanned: 1, findings: [], collectionErrors: ["Access denied"])
