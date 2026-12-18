@@ -7,6 +7,7 @@ import Testing
 struct AppStateTests {
     private func model(
         hasAccess: Bool = true, modules: [any ScanModule] = [],
+        audit: PassiveAuditService = PassiveAuditService(),
         cleanup: (([CleanupItem], Bool, Bool) async throws -> CleanupResult)? = nil
     ) -> AppState {
         let defaults = UserDefaults(suiteName: "AppStateTests.\(UUID())")!
@@ -14,6 +15,7 @@ struct AppStateTests {
             initialFullDiskAccess: hasAccess, scanEngine: ScanEngine(modules: modules),
             assistant: AssistantCoordinator(automaticallyReload: false),
             cleanupPerformanceStore: CleanupPerformanceStore(defaults: defaults),
+            passiveAuditService: audit,
             diskUsageProvider: { nil }, cleanupOperation: cleanup)
     }
 
@@ -149,17 +151,23 @@ struct AppStateTests {
     }
 
     private func auditState(home: URL, paths: [String]) throws -> AppState {
-        let state = model()
         let store = PassiveAuditCacheStore(fileURL: home.appending(path: "audit-cache.json"))
-        state.passiveAuditService = PassiveAuditService(cacheStore: store, homeDirectory: home)
         let snapshot = PassiveAuditSnapshot(candidates: paths.map {
             AuditCandidate(
                 path: $0, title: "Title", detail: "Detail", category: "Other", sizeBytes: 1_024,
                 tier: .needsReview, origin: .deterministic, moduleID: "large-files")
         })
         try store.save(snapshot)
-        state.auditSnapshot = snapshot
-        return state
+        return model(audit: PassiveAuditService(cacheStore: store, homeDirectory: home))
+    }
+
+    @Test func firstSnapshotShownAtLaunchFollowsCurrentRules() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-launch-rules")
+        let paths = ["keep", "other"].map { temp.url.appending(path: $0).path }
+        try "~/keep\n".write(
+            to: temp.url.appending(path: ".macsweepprotect"), atomically: true, encoding: .utf8)
+        let state = try auditState(home: temp.url, paths: paths)
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[1]])
     }
 
     @Test func pathsProtectedDuringAnAuditStayOutOfItsResult() throws {

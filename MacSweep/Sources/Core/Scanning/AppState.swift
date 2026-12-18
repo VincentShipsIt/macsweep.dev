@@ -24,7 +24,7 @@ final class AppState: ObservableObject {
     @Published var auditSnapshot: PassiveAuditSnapshot?
     @Published var isAuditing = false
     @Published var auditStatusMessage: String?
-    var passiveAuditService = PassiveAuditService()
+    let passiveAuditService: PassiveAuditService
     /// Paths cleaned or protected while an audit runs. The running audit may already have
     /// recorded them, so they are dropped from its result.
     var pathsRemovedDuringAudit: Set<String> = []
@@ -81,6 +81,7 @@ final class AppState: ObservableObject {
         scanEngine: ScanEngine = ScanEngine(),
         assistant: AssistantCoordinator? = nil,
         cleanupPerformanceStore: CleanupPerformanceStore = .shared,
+        passiveAuditService: PassiveAuditService = PassiveAuditService(),
         diskUsageProvider: @escaping @Sendable () async -> DiskUsage? = { await DiskUsage.current() },
         cleanupOperation: (([CleanupItem], Bool, Bool) async throws -> CleanupResult)? = nil
     ) {
@@ -88,10 +89,11 @@ final class AppState: ObservableObject {
         self.scanEngine = scanEngine
         self.assistant = assistant ?? AssistantCoordinator()
         self.cleanupPerformanceStore = cleanupPerformanceStore
+        self.passiveAuditService = passiveAuditService
         self.diskUsageProvider = diskUsageProvider
         self.cleanupOperation = cleanupOperation
         cleanupPerformanceHistory = cleanupPerformanceStore.history
-        auditSnapshot = PassiveAuditCacheStore.shared.load()
+        auditSnapshot = passiveAuditService.cachedSnapshot()
 
         Task {
             await refreshDiskUsage()
