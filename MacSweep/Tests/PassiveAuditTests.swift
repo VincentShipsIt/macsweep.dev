@@ -274,6 +274,15 @@ struct PassiveAuditTests {
         #expect(candidate("/tmp/a").toCleanupItem()?.moduleName == "Title")
     }
 
+    @Test func cacheWrittenBeforeModuleNamesWereStoredIsDiscarded() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-old-cache")
+        let store = PassiveAuditCacheStore(fileURL: temp.url.appending(path: "audit-cache.json"))
+        try store.save(PassiveAuditSnapshot(
+            schemaVersion: 1, candidates: [candidate("/tmp/a", module: "cloud-cleanup")]))
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
+        #expect(store.load() == nil)
+    }
+
     @Test func onlyPathsWithoutAFailureCountAsCleaned() throws {
         let items = ["/tmp/ok", "/tmp/failed"].compactMap { candidate($0).toCleanupItem() }
         try #require(items.count == 2)

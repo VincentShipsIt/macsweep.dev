@@ -158,7 +158,9 @@ extension AuditCandidate {
 /// Persisted snapshot of MacSweep's latest passive disk audit.
 /// Loaded immediately on app open and served by `macsweep audit` / `macsweep mcp`.
 public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = 1
+    /// 2: candidates carry `moduleName`. Version 1 caches are discarded because without it a
+    /// cloud "Local Copy" item could be deleted instead of evicted.
+    public static let currentSchemaVersion = 2
 
     public let schemaVersion: Int
     public let generatedAt: Date

@@ -179,6 +179,18 @@ struct AppStateTests {
         #expect(state.pathsRemovedDuringAudit.isEmpty)
     }
 
+    @Test func staleCacheDoesNotRestoreEarlierRemovals() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-stale-cache")
+        let paths = ["a", "b", "c"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let original = try #require(state.auditSnapshot)
+        #expect(state.protectAuditCandidate(original.candidates[0]))
+        // Same state as a failed cache write: the file on disk still lists the first path.
+        try state.passiveAuditService.cacheStore.save(original)
+        #expect(state.protectAuditCandidate(original.candidates[1]))
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[2]])
+    }
+
     @Test func failedProtectionKeepsTheFindingAndReportsIt() throws {
         let temp = try TempTestDirectory(prefix: "macsweep-protect-failed")
         try Data([0xFF, 0xFE]).write(to: temp.url.appending(path: ".macsweepprotect"))
