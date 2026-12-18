@@ -22,26 +22,54 @@ actor DiskAnalyzer {
         try await DevArtifactIO.run { try directorySizeSynchronously(at: url) }
     }
 
+    /// Sizes a directory until `deadline` (a `ProcessInfo.systemUptime` value). When the deadline
+    /// passes first, `bytes` is a lower bound and `isComplete` is false.
+    static func boundedDirectorySize(
+        at url: URL, deadline: TimeInterval
+    ) async throws -> (bytes: Int64, isComplete: Bool) {
+        try await DevArtifactIO.run { try walkDirectorySize(at: url, deadline: deadline) }
+    }
+
     private static func directorySizeSynchronously(at url: URL) throws -> Int64 {
+        try walkDirectorySize(at: url, deadline: .infinity).bytes
+    }
+
+    private static func walkDirectorySize(
+        at url: URL, deadline: TimeInterval
+    ) throws -> (bytes: Int64, isComplete: Bool) {
         try Task.checkCancellation()
-        if try url.scanResourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true { return 0 }
+        if ProcessInfo.processInfo.systemUptime >= deadline { return (0, false) }
+        if try url.scanResourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true { return (0, true) }
         let keys: Set<URLResourceKey> = [
             .totalFileAllocatedSizeKey, .fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey
         ]
-        guard let entries = ScanFileSystem.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else {
-            return 0
+        var isComplete = true
+        // Caches lose files while they are measured. Only contents that still exist count as unread.
+        func noteFailure(_ error: any Error) {
+            let code = (error as? CocoaError)?.code
+            if code != .fileNoSuchFile && code != .fileReadNoSuchFile { isComplete = false }
+        }
+        guard let entries = ScanFileSystem.enumerator(
+            at: url, includingPropertiesForKeys: Array(keys), onError: noteFailure
+        ) else {
+            return (0, false)
         }
         var total: Int64 = 0
         var inspected = 0
         while let path = entries.nextObject() as? URL {
             inspected += 1
-            if inspected % 128 == 0 { try Task.checkCancellation() }
-            guard let values = try? path.scanResourceValues(forKeys: keys), values.isSymbolicLink != true else {
-                continue
+            if inspected % 128 == 0 {
+                try Task.checkCancellation()
+                if ProcessInfo.processInfo.systemUptime >= deadline { return (total, false) }
             }
-            if values.isDirectory == false { total += values.diskSize }
+            do {
+                let values = try path.scanResourceValues(forKeys: keys)
+                if values.isSymbolicLink != true, values.isDirectory == false { total += values.diskSize }
+            } catch {
+                noteFailure(error)
+            }
         }
-        return total
+        return (total, isComplete)
     }
 
     static func buildDiskTree(at url: URL, maxDepth: Int = 3) async throws -> DiskNode {

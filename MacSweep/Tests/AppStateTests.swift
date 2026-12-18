@@ -7,6 +7,7 @@ import Testing
 struct AppStateTests {
     private func model(
         hasAccess: Bool = true, modules: [any ScanModule] = [],
+        audit: PassiveAuditService = PassiveAuditService(),
         cleanup: (([CleanupItem], Bool, Bool) async throws -> CleanupResult)? = nil
     ) -> AppState {
         let defaults = UserDefaults(suiteName: "AppStateTests.\(UUID())")!
@@ -14,6 +15,7 @@ struct AppStateTests {
             initialFullDiskAccess: hasAccess, scanEngine: ScanEngine(modules: modules),
             assistant: AssistantCoordinator(automaticallyReload: false),
             cleanupPerformanceStore: CleanupPerformanceStore(defaults: defaults),
+            passiveAuditService: audit,
             diskUsageProvider: { nil }, cleanupOperation: cleanup)
     }
 
@@ -146,6 +148,88 @@ struct AppStateTests {
         await queued.value
         #expect(state.scanResults == [finding])
         #expect(!state.isScanning)
+    }
+
+    private func auditState(home: URL, paths: [String]) throws -> AppState {
+        let store = PassiveAuditCacheStore(fileURL: home.appending(path: "audit-cache.json"))
+        let snapshot = PassiveAuditSnapshot(candidates: paths.map {
+            AuditCandidate(
+                path: $0, title: "Title", detail: "Detail", category: "Other", sizeBytes: 1_024,
+                tier: .needsReview, origin: .deterministic, moduleID: "large-files")
+        })
+        try store.save(snapshot)
+        return model(audit: PassiveAuditService(cacheStore: store, homeDirectory: home))
+    }
+
+    @Test func firstSnapshotShownAtLaunchFollowsCurrentRules() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-launch-rules")
+        let paths = ["keep", "other"].map { temp.url.appending(path: $0).path }
+        try "~/keep\n".write(
+            to: temp.url.appending(path: ".macsweepprotect"), atomically: true, encoding: .utf8)
+        let state = try auditState(home: temp.url, paths: paths)
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[1]])
+    }
+
+    @Test func pathsProtectedDuringAnAuditStayOutOfItsResult() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-race")
+        let paths = ["keep", "other"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let running = try #require(state.auditSnapshot)
+
+        state.isAuditing = true
+        #expect(state.protectAuditCandidate(running.candidates[0]))
+        // The audit that was already running finishes with the old finding and saves it.
+        try state.passiveAuditService.cacheStore.save(running)
+        state.publishAudit(running)
+
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[1]])
+        #expect(state.passiveAuditService.cacheStore.load()?.candidates.map(\.path) == [paths[1]])
+        #expect(state.pathsRemovedDuringAudit.isEmpty)
+    }
+
+    @Test func folderProtectedDuringAnAuditAlsoDropsItsContents() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-folder-race")
+        let paths = ["keep", "keep/models", "other"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let running = try #require(state.auditSnapshot)
+        state.isAuditing = true
+        #expect(state.protectAuditCandidate(running.candidates[0]))
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[2]])
+        state.publishAudit(running)
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[2]])
+    }
+
+    @Test func auditRespectsRulesAnotherProcessAdded() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-external-rule")
+        let paths = ["keep", "other"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let running = try #require(state.auditSnapshot)
+        // The MCP server or the CLI protects the path; this process never hears about it.
+        _ = try state.passiveAuditService.protectPathForever(paths[0])
+        state.publishAudit(running)
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[1]])
+    }
+
+    @Test func staleCacheDoesNotRestoreEarlierRemovals() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-stale-cache")
+        let paths = ["a", "b", "c"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let original = try #require(state.auditSnapshot)
+        #expect(state.protectAuditCandidate(original.candidates[0]))
+        // Same state as a failed cache write: the file on disk still lists the first path.
+        try state.passiveAuditService.cacheStore.save(original)
+        #expect(state.protectAuditCandidate(original.candidates[1]))
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[2]])
+    }
+
+    @Test func failedProtectionKeepsTheFindingAndReportsIt() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-protect-failed")
+        try Data([0xFF, 0xFE]).write(to: temp.url.appending(path: ".macsweepprotect"))
+        let state = try auditState(home: temp.url, paths: [temp.url.appending(path: "keep").path])
+        let finding = try #require(state.auditSnapshot?.candidates.first)
+        #expect(!state.protectAuditCandidate(finding))
+        #expect(state.auditSnapshot?.candidates.count == 1)
+        #expect(state.lastDeletionError != nil)
     }
 }
 

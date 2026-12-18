@@ -20,6 +20,15 @@ final class AppState: ObservableObject {
     /// to the UI separately from scan errors. Cleared at the start of each cleanup.
     @Published var lastDeletionError: String?
 
+    // MARK: - Passive Audit Cache
+    @Published var auditSnapshot: PassiveAuditSnapshot?
+    @Published var isAuditing = false
+    @Published var auditStatusMessage: String?
+    let passiveAuditService: PassiveAuditService
+    /// Paths cleaned or protected while an audit runs. The running audit may already have
+    /// recorded them, so they are dropped from its result.
+    var pathsRemovedDuringAudit: Set<String> = []
+
     // MARK: - Disk Usage
     @Published var diskUsage: DiskUsage?
 
@@ -28,7 +37,7 @@ final class AppState: ObservableObject {
     @Published var cleanupPerformanceHistory: [CleanupPerformanceEntry] = []
 
     // MARK: - UI State
-    @Published var selectedFeature: Feature = .smartScan
+    @Published var selectedFeature: Feature = .auditQueue
     @Published var showingConfirmation = false
     @Published private(set) var hasFullDiskAccess: Bool
 
@@ -72,6 +81,7 @@ final class AppState: ObservableObject {
         scanEngine: ScanEngine = ScanEngine(),
         assistant: AssistantCoordinator? = nil,
         cleanupPerformanceStore: CleanupPerformanceStore = .shared,
+        passiveAuditService: PassiveAuditService = PassiveAuditService(),
         diskUsageProvider: @escaping @Sendable () async -> DiskUsage? = { await DiskUsage.current() },
         cleanupOperation: (([CleanupItem], Bool, Bool) async throws -> CleanupResult)? = nil
     ) {
@@ -79,9 +89,11 @@ final class AppState: ObservableObject {
         self.scanEngine = scanEngine
         self.assistant = assistant ?? AssistantCoordinator()
         self.cleanupPerformanceStore = cleanupPerformanceStore
+        self.passiveAuditService = passiveAuditService
         self.diskUsageProvider = diskUsageProvider
         self.cleanupOperation = cleanupOperation
         cleanupPerformanceHistory = cleanupPerformanceStore.history
+        auditSnapshot = passiveAuditService.cachedSnapshot()
 
         Task {
             await refreshDiskUsage()

@@ -111,6 +111,22 @@ public enum CLIExecutor {
                 executedModules: []), report: report), format: format)
             return report.issues.isEmpty ? CLIExitCode.success.rawValue : CLIExitCode.generic.rawValue
 
+        case .audit(let refresh, let includeAgent, let format):
+            let auditService = PassiveAuditService()
+            let snapshot = await auditService.loadOrAudit(
+                forceRefresh: refresh,
+                includeAgent: includeAgent
+            )
+            let output = CLIAuditOutput(
+                metadata: CLICommandMetadata(command: "audit", timestamp: Date(), executedModules: []),
+                snapshot: snapshot
+            )
+            try emit(output, format: format)
+            return snapshot.warnings.isEmpty ? CLIExitCode.success.rawValue : CLIExitCode.generic.rawValue
+
+        case .mcp:
+            return await MCPServer().runStdio()
+
         case .space(let format):
             let disk = await service.diskUsage()
             let output = CLISpaceOutput(
@@ -895,6 +911,41 @@ public enum CLIExecutor {
                 lines.append("Next scan: not scheduled")
             }
             lines.append("Allowed range: \(report.minIntervalDays)–\(report.maxIntervalDays) days")
+            return lines.joined(separator: "\n")
+
+        case let output as CLIAuditOutput:
+            let snapshot = output.snapshot
+            var lines: [String] = [
+                "MacSweep Passive Audit — \(snapshot.machineName)",
+                "Ready to clean: \(snapshot.readyBytes.formattedFileSize) (\(snapshot.readyCandidates.count) items)",
+                "Needs review:   \(snapshot.reviewBytes.formattedFileSize) (\(snapshot.reviewCandidates.count) items)",
+                "Environment:    \(snapshot.environmentCandidates.count) checks"
+            ]
+            if let summary = snapshot.agentSummary, !summary.isEmpty {
+                lines.append("")
+                lines.append(summary)
+            }
+            if !snapshot.readyCandidates.isEmpty {
+                lines.append("")
+                lines.append("Top Ready to Clean:")
+                for item in snapshot.readyCandidates.prefix(10) {
+                    lines.append("  • \(item.title) (\(item.formattedSize)) — \(item.path ?? item.detail)")
+                }
+            }
+            if !snapshot.reviewCandidates.isEmpty {
+                lines.append("")
+                lines.append("Top Needs Review:")
+                for item in snapshot.reviewCandidates.prefix(10) {
+                    lines.append("  • \(item.title) (\(item.formattedSize)) — \(item.path ?? item.detail)")
+                }
+            }
+            if !snapshot.warnings.isEmpty {
+                lines.append("")
+                lines.append("Warnings (\(snapshot.warnings.count)):")
+                for warning in snapshot.warnings.prefix(5) {
+                    lines.append("  ! \(warning)")
+                }
+            }
             return lines.joined(separator: "\n")
 
         case let output as CLISelfUpdateOutput:

@@ -674,4 +674,25 @@ struct ScanEngineTests {
         let calls = await recorder.items(for: "system-cache")
         #expect(calls == [hugeItem])
     }
+
+    @Test func partialAssistantScanStillReviewsItsItems() async throws {
+        let module = AssistantWatchlistModule.moduleID
+        func item(_ path: String) -> CleanupItem {
+            CleanupItem(
+                id: UUID(), path: URL(fileURLWithPath: path), size: 4_096, type: .file,
+                module: module, moduleName: "Watchlist")
+        }
+        let reviewOnly = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".ollama/models/data.bin")
+        let items = [item("/System/Library/data.bin"), item(reviewOnly.path)]
+        do {
+            _ = try await ScanEngine(modules: []).reviewedScan(moduleID: module) {
+                throw PartialModuleScanError(items: items, issues: ["Denied"])
+            }
+            Issue.record("A partial scan was reported as complete")
+        } catch let partial as PartialModuleScanError {
+            #expect(partial.issues == ["Denied"])
+            #expect(partial.items.map(\.path.path) == [reviewOnly.path])
+            #expect(partial.items.first?.cleanupReviewReason != nil)
+        }
+    }
 }

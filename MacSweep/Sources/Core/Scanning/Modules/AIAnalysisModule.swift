@@ -1,7 +1,8 @@
 import Foundation
 
 struct AIAnalysisModule: ScanModule {
-    let id = "ai-analysis"
+    static let moduleID = "ai-analysis"
+    let id = Self.moduleID
     let name = "AI Analysis"
     let description = "Review manually selected cache suggestions"
     let icon = "brain.head.profile"

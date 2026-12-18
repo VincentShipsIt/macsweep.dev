@@ -10,6 +10,19 @@ enum CleanupDisposition: Sendable {
     case mixed
     case toolNative(String)
 
+    /// Derives the confirmation copy from what each item's module will actually do, so a
+    /// permanent deletion is never presented as a move to Trash.
+    static func forItems(_ items: [CleanupItem]) -> CleanupDisposition {
+        let actions = Set(items.map { CleanupHistoryAction.action(for: $0) })
+        guard actions.count <= 1 else { return .mixed }
+        switch actions.first {
+        case .moveToTrash, nil: return .trash
+        case .deletePermanently: return .permanent
+        case .removeLocalDownload: return .localCloudCopy
+        case .runToolCleanup: return .mixed
+        }
+    }
+
     var title: String {
         switch self {
         case .trash: return "Move to Trash"

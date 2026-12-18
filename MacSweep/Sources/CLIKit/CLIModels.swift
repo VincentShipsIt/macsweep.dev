@@ -41,6 +41,11 @@ struct CLIVersionOutput: Codable {
     let version: String
 }
 
+struct CLIAuditOutput: Codable {
+    let metadata: CLICommandMetadata
+    let snapshot: PassiveAuditSnapshot
+}
+
 struct CLISpaceOutput: Codable {
     let metadata: CLICommandMetadata
     let disk: HeadlessDiskUsage

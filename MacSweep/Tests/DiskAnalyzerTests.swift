@@ -110,4 +110,24 @@ final class DiskAnalyzerTests {
         } catch is CancellationError {}
     }
 
+    @Test func boundedSizeSaysWhetherItFinished() async throws {
+        try write(9_000, to: "nested/file.bin")
+        let full = try await DiskAnalyzer.boundedDirectorySize(at: root, deadline: .infinity)
+        #expect(full.isComplete)
+        #expect(full.bytes >= 9_000)
+        let cut = try await DiskAnalyzer.boundedDirectorySize(at: root, deadline: 0)
+        #expect(!cut.isComplete)
+        #expect(cut.bytes < full.bytes)
+    }
+
+    @Test func sizeOfUnreadableContentsIsIncomplete() async throws {
+        try write(9_000, to: "open/file.bin")
+        try write(9_000, to: "locked/file.bin")
+        let locked = root.appendingPathComponent("locked")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+        let size = try await DiskAnalyzer.boundedDirectorySize(at: root, deadline: .infinity)
+        #expect(!size.isComplete)
+        #expect(size.bytes >= 9_000)
+    }
 }

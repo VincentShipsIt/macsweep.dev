@@ -11,6 +11,8 @@ final class ScanScheduler {
     private let scan: () async -> PartialScanResult
     private let saveSummary: (ScanSummary) -> Void
     private let notify: @MainActor (Int64) -> Void
+    /// Set by the app at launch so scheduled refreshes publish through `AppState`.
+    var refreshAuditCache: (() async -> Void)?
     private let now: () -> Date
     private var timer: Timer?
     private var activeScan: Task<Void, Never>?
@@ -24,6 +26,7 @@ final class ScanScheduler {
         scan: @escaping () async -> PartialScanResult = { await ScanEngine().scanWithDiagnostics() },
         saveSummary: @escaping (ScanSummary) -> Void = { LastScanStore.shared.lastScan = $0 },
         notify: @escaping @MainActor (Int64) -> Void = { NotificationManager.shared.sendScanComplete(bytesFound: $0) },
+        refreshAuditCache: (() async -> Void)? = nil,
         now: @escaping () -> Date = { Date() }
     ) {
         self.config = config
@@ -31,6 +34,7 @@ final class ScanScheduler {
         self.scan = scan
         self.saveSummary = saveSummary
         self.notify = notify
+        self.refreshAuditCache = refreshAuditCache
         self.now = now
     }
 
@@ -96,6 +100,11 @@ final class ScanScheduler {
             guard let self else { return }
             let result = await scan()
             guard token == generation, isEnabled(), !Task.isCancelled else { return }
+            if let refreshAuditCache {
+                await refreshAuditCache()
+                // The schedule can be cancelled or changed while the audit runs.
+                guard token == generation, isEnabled(), !Task.isCancelled else { return }
+            }
             activeScan = nil
             if !result.isPartial {
                 let summary = ScanSummary(

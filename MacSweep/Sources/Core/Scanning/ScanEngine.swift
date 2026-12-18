@@ -217,14 +217,26 @@ actor ScanEngine {
         guard !targets.isEmpty else { return [] }
 
         let module = AssistantWatchlistModule(targets: targets)
-        let items = try await ScanDiagnostics.collect { try await module.scan() }
+        return try await reviewedScan(moduleID: module.id) { try await module.scan() }
+    }
 
-        return items.compactMap { item in
-            guard safetyChecker.validateForScan(item, moduleID: module.id).isSafe else {
-                return nil
-            }
-            let cleanup = safetyChecker.validateForCleanup(item, moduleID: module.id)
-            return item.markingCleanupReview(reason: cleanup.reason)
+    /// Runs `body` and applies the safety review to its items, including those of a partial scan.
+    func reviewedScan(
+        moduleID: String, _ body: () async throws -> [CleanupItem]
+    ) async throws -> [CleanupItem] {
+        do {
+            return reviewed(try await ScanDiagnostics.collect(body), moduleID: moduleID)
+        } catch let partial as PartialModuleScanError {
+            throw PartialModuleScanError(
+                items: reviewed(partial.items, moduleID: moduleID), issues: partial.issues)
+        }
+    }
+
+    nonisolated private func reviewed(_ items: [CleanupItem], moduleID: String) -> [CleanupItem] {
+        items.compactMap { item in
+            guard safetyChecker.validateForScan(item, moduleID: moduleID).isSafe else { return nil }
+            return item.markingCleanupReview(
+                reason: safetyChecker.validateForCleanup(item, moduleID: moduleID).reason)
         }
     }
 
@@ -280,15 +292,9 @@ actor ScanEngine {
                 group.addTask {
                     do {
                         let items = try await ScanDiagnostics.collect { try await module.scan() }
-                        // Filter through safety checker
-                        let safe: [CleanupItem] = items.compactMap { item in
-                            guard self.safetyChecker.validateForScan(item, moduleID: module.id).isSafe else {
-                                return nil
-                            }
-                            let cleanup = self.safetyChecker.validateForCleanup(item, moduleID: module.id)
-                            return item.markingCleanupReview(reason: cleanup.reason)
-                        }
-                        return .items(moduleID: module.id, moduleName: module.name, items: safe)
+                        return .items(
+                            moduleID: module.id, moduleName: module.name,
+                            items: self.reviewed(items, moduleID: module.id))
                     } catch let partial as PartialModuleScanError {
                         return .partial(
                             ModuleScanFailure(moduleID: module.id, moduleName: module.name, message: partial.localizedDescription),
@@ -330,10 +336,7 @@ actor ScanEngine {
                     ))
                 case .partial(let failure, let items):
                     Log.scanError("Incomplete scan [\(failure.moduleID)]: \(failure.message)")
-                    allItems.append(contentsOf: items.compactMap { item in
-                        guard self.safetyChecker.validateForScan(item, moduleID: failure.moduleID).isSafe else { return nil }
-                        return item.markingCleanupReview(reason: self.safetyChecker.validateForCleanup(item, moduleID: failure.moduleID).reason)
-                    })
+                    allItems.append(contentsOf: self.reviewed(items, moduleID: failure.moduleID))
                     failures.append(failure)
                     await progress?(ScanProgressUpdate(completedModules: completedModules, totalModules: totalModules, moduleID: failure.moduleID, moduleName: failure.moduleName))
                 case .failure(let failure, let moduleName):

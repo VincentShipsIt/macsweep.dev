@@ -273,4 +273,22 @@ struct SafetyCheckerTests {
             #expect(!checker.validateForTrash(url(path)).isSafe, "\(path) must be refused")
         }
     }
+
+    // MARK: - Disk auditor roots
+
+    @Test(arguments: ["~/.cache/ms-playwright/chromium", "~/.cache/puppeteer/chrome", "~/.cache/torch/inductor/x"])
+    func regenerableToolCachesAreCleanableOnlyByAIAnalysis(path: String) {
+        #expect(checker.validateForScan(url(path), moduleID: "ai-analysis").isSafe)
+        #expect(checker.validateForCleanup(url(path), moduleID: "ai-analysis").isSafe)
+        #expect(!checker.validateForCleanup(url(path), moduleID: "assistant-watchlist").isSafe)
+    }
+
+    @Test(arguments: ["~/.cache/torch/hub/model", "~/.ollama/models/blobs", "~/.lmstudio/models/x"])
+    func modelStoresAreMeasurableByTheAuditorButNeverCleanable(path: String) {
+        #expect(checker.validateForScan(url(path), moduleID: "assistant-watchlist").isSafe)
+        #expect(!checker.validateForScan(url(path), moduleID: "system-cache").isSafe)
+        for module in ["assistant-watchlist", "ai-analysis", "system-cache"] {
+            #expect(!checker.validateForCleanup(url(path), moduleID: module).isSafe)
+        }
+    }
 }

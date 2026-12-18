@@ -144,7 +144,11 @@ struct CacheAnalyzer {
         "*/.claude/paste-cache",
         "*/.claude/telemetry",
         "*/.claude/shell-snapshots",
-        "*/.codex/log"
+        "*/.codex/log",
+        "*/Library/Caches/ms-playwright",
+        "*/.cache/ms-playwright",
+        "*/.cache/puppeteer",
+        "*/.cache/torch/inductor"
     ]
 
     private func runFastScan() async -> (findings: [Finding], error: String?) {
@@ -222,8 +226,11 @@ struct CacheAnalyzer {
            p.contains(".gradle/caches") || p.contains(".m2/repository") {
             return .packageManager
         }
-        if p.contains(".claude") || p.contains(".codex") {
+        if p.contains(".claude") || p.contains(".codex") || p.contains("torch/inductor") {
             return .aiToolCache
+        }
+        if p.contains("ms-playwright") || p.contains("puppeteer") {
+            return .electronChromium
         }
         if p.contains("debug") || p.contains("/log") {
             return .devDebugLogs
@@ -308,8 +315,8 @@ struct CacheAnalyzer {
 
         NEVER flag conversation history, archived_sessions, /projects/, /sessions/, /global/, *.json, *.bundle, vm_bundles/claudevm.bundle, ~/.bun/install/global
 
-        Respond ONLY with a JSON array (no markdown):
-        [{"path":"...","size_estimate":"...","category":"Electron/Chromium|Package Manager|Dev Debug Logs|AI Tool Cache|Other","regenerates_automatically":true,"reason":"..."}]
+        Respond ONLY with a JSON object (no markdown):
+        {"findings":[{"path":"...","size_estimate":"...","category":"Electron/Chromium|Package Manager|Dev Debug Logs|AI Tool Cache|Other","regenerates_automatically":true,"reason":"..."}]}
         """
     }
 
@@ -435,11 +442,16 @@ struct CacheAnalyzer {
     }
 
     static func parseAIFindings(_ text: String, source: String) -> [Finding]? {
-        let cleaned = AnthropicMessagesClient.extractJSONArray(from: text)
-
-        guard let arrayData = cleaned.data(using: .utf8),
-              let items = try? JSONSerialization.jsonObject(with: arrayData) as? [[String: Any]] else {
-            return nil
+        let items: [[String: Any]]
+        if let objectItems = extractObjectFindings(from: text) {
+            items = objectItems
+        } else {
+            let cleaned = AnthropicMessagesClient.extractJSONArray(from: text)
+            guard let arrayData = cleaned.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: arrayData) as? [[String: Any]] else {
+                return nil
+            }
+            items = parsed
         }
 
         return items.compactMap { item -> Finding? in
@@ -458,6 +470,28 @@ struct CacheAnalyzer {
                 reason: reason
             )
         }
+    }
+
+    private static func extractObjectFindings(from text: String) -> [[String: Any]]? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"),
+              let end = trimmed.lastIndex(of: "}"),
+              start < end else {
+            return nil
+        }
+        let slice = String(trimmed[start...end])
+        guard let data = slice.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let findings = object["findings"] as? [[String: Any]] {
+            return findings
+        }
+        if let structured = object["structured_output"] as? [String: Any],
+           let findings = structured["findings"] as? [[String: Any]] {
+            return findings
+        }
+        return nil
     }
 
     private static func isConversationHistory(_ path: String) -> Bool {
@@ -521,22 +555,29 @@ struct CacheAnalyzer {
         return message.isEmpty ? summary : "\(summary): \(message)"
     }
 
-    private static var aiSchemaString: String {
+    static var aiSchemaString: String {
         """
         {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["path", "size_estimate", "category", "regenerates_automatically"],
-            "properties": {
-              "path": { "type": "string" },
-              "size_estimate": { "type": "string" },
-              "category": {
-                "type": "string",
-                "enum": ["Electron/Chromium", "Package Manager", "Dev Debug Logs", "AI Tool Cache", "Other"]
-              },
-              "regenerates_automatically": { "type": "boolean" },
-              "reason": { "type": "string" }
+          "type": "object",
+          "required": ["findings"],
+          "additionalProperties": false,
+          "properties": {
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "size_estimate", "category", "regenerates_automatically"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "size_estimate": { "type": "string" },
+                  "category": {
+                    "type": "string",
+                    "enum": ["Electron/Chromium", "Package Manager", "Dev Debug Logs", "AI Tool Cache", "Other"]
+                  },
+                  "regenerates_automatically": { "type": "boolean" },
+                  "reason": { "type": "string" }
+                }
+              }
             }
           }
         }

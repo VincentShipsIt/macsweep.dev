@@ -13,7 +13,7 @@ struct FeatureNavigationTests {
     }
 
     @Test func keyboardDestinationsLeadTheSidebar() {
-        #expect(FeatureSection.main.features == [.smartScan, .assistant, .cleanupHistory])
+        #expect(FeatureSection.main.features == [.auditQueue, .assistant, .smartScan, .cleanupHistory])
     }
 
     @Test func developerLogsStayInTheirGatedSection() {

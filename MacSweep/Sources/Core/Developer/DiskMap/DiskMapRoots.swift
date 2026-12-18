@@ -11,8 +11,14 @@ enum DiskMapRoots {
             [
                 ".npm", ".pnpm-store", ".yarn/cache", ".cache/pip", ".cache/uv", ".cargo/registry", ".cargo/git",
                 ".gradle/caches", ".m2/repository", "Library/Caches/Homebrew", "Library/Caches/pnpm",
-                "Library/Caches/Yarn", "Library/Caches/pip", "Library/Caches/uv"
+                "Library/Caches/Yarn", "Library/Caches/pip", "Library/Caches/uv",
+                "Library/Caches/ms-playwright", ".cache/ms-playwright", ".cache/puppeteer"
             ], .cache, .packageManagers)
+        add(
+            [
+                ".cache/huggingface", ".ollama/models", ".lmstudio/models",
+                ".cache/torch", ".cache/mlx"
+            ], .cache, .developerTools)
         add(["Library/Caches/JetBrains"], .cache, .editorCaches)
         add(
             [

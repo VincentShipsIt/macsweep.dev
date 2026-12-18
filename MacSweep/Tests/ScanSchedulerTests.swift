@@ -53,16 +53,19 @@ struct ScanSchedulerTests {
         var scans = 0
         var summaries: [ScanSummary] = []
         var notifications: [Int64] = []
+        var auditRefreshes = 0
         let scheduler = ScanScheduler(
             config: config, isEnabled: { true },
             scan: {
                 scans += 1
                 return result()
-            }, saveSummary: { summaries.append($0) }, notify: { notifications.append($0) }, now: { anchor })
+            }, saveSummary: { summaries.append($0) }, notify: { notifications.append($0) },
+            refreshAuditCache: { auditRefreshes += 1 }, now: { anchor })
         scheduler.register()
         scheduler.register()
         for _ in 0..<1_000 where summaries.isEmpty { await Task.yield() }
         #expect(scans == 1)
+        #expect(auditRefreshes == 1)
         #expect(summaries.count == 1)
         #expect(summaries.first?.bytesFound == 200_000_000)
         #expect(notifications == [200_000_000])
@@ -113,6 +116,34 @@ struct ScanSchedulerTests {
         scheduler.cancelScheduledScan()
         finish?.resume(returning: result())
         for _ in 0..<1_000 where !completed { await Task.yield() }
+        #expect(completed)
+        #expect(config.nextScheduledScan == nil)
+    }
+
+    @Test func cancellationDuringAuditRefreshCannotPersistNotifyOrReschedule() async {
+        let config = config()
+        config.setNextScheduledScan(anchor.addingTimeInterval(-1))
+        var enabled = true
+        var finish: CheckedContinuation<Void, Never>?
+        var completed = false
+        let scheduler = ScanScheduler(
+            config: config, isEnabled: { enabled }, scan: { result() },
+            saveSummary: { _ in Issue.record("Cancelled summary") },
+            notify: { _ in Issue.record("Cancelled notification") },
+            refreshAuditCache: {
+                await withCheckedContinuation { finish = $0 }
+                completed = true
+            }, now: { anchor })
+        scheduler.register()
+        for _ in 0..<1_000 where finish == nil { await Task.yield() }
+        #expect(finish != nil)
+        enabled = false
+        scheduler.cancelScheduledScan()
+        // Turned back on before the refresh ends: the cancelled run still must not finish.
+        enabled = true
+        finish?.resume()
+        for _ in 0..<1_000 where !completed { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
         #expect(completed)
         #expect(config.nextScheduledScan == nil)
     }

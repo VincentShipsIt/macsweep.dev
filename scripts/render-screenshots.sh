@@ -18,7 +18,7 @@ SRC="MacSweep/Sources"
 HARNESS="scripts/RenderSnapshots.swift"
 OUTBIN="$(mktemp -d)/render-snapshots"
 SDK="$(xcrun --show-sdk-path)"
-TARGET="arm64-apple-macosx26.0"
+TARGET="arm64-apple-macosx15.0"
 
 # App module file set: all GUI sources, minus CLI/CLIKit and lifecycle-only files.
 # The snapshot harness owns @main and does not resolve the Xcode-only Sparkle

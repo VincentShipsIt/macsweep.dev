@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Agent-led Passive Audit Queue (`Queue`):** MacSweep now persists a full
+  passive disk audit cache (`~/Library/Application Support/macsweep.dev/audit-cache.json`)
+  grouping findings into **Ready to Clean**, **Needs Your Call**, and
+  **Environment & Health**. Opening the app or menu bar shows cached results
+  immediately without forcing a manual scan, with one-click **Clean Ready** and
+  **Protect Forever** (`~/.macsweepprotect`) actions.
+- **Autonomous Disk Auditor & AI/ML Storage Discovery:** Discovers local LLM and
+  ML storage (`~/.ollama/models`, `~/.cache/huggingface/hub`, `~/.lmstudio/models`,
+  `~/.cache/mlx`, `~/.cache/torch`, Playwright/Puppeteer caches) and optionally
+  invokes signed-in local `claude` or `codex` CLIs (read-only, object-root JSON
+  schema) to explain heavy unknown directories while re-validating every path
+  locally through `SafetyChecker`.
+- **CLI `macsweep audit` & Local Stdio MCP Server (`macsweep mcp`):** Read or
+  refresh the passive audit cache from scripts, or connect Claude Code, Codex,
+  Cursor, and Claude Desktop directly via local JSON-RPC 2.0 stdio MCP tools.
+- **Inline Agent Console:** The upgraded **Agent** view reads the latest passive
+  audit context, runs targeted read-only inspections inline, and renders
+  actionable Move-to-Trash / Protect-Forever cards directly in the conversation.
+
+### Changed
+
+- **Lowered minimum deployment target to macOS 15.0 (Sequoia):** Gated macOS 26
+  Liquid Glass APIs in `LiquidGlass.swift` and `posix_spawn_file_actions_addchdir`
+  with clean macOS 15 fallbacks while preserving native Liquid Glass on macOS 26+
+  Tahoe.
+- **Streamlined Navigation:** Pinned **Queue**, **Agent**, **Smart Care**, and
+  **Cleanup History** at the top of the sidebar and grouped specialist inspectors
+  under a collapsible **Inspectors & Tools** section with Developer tools enabled
+  by default.
+
+### Fixed
+
+- Fixed AI Analysis failing on signed-in Claude CLI (`#325`) by wrapping the
+  `--json-schema` payload in an object root (`{"findings": [...]}`) while
+  preserving backward-compatible parsing.
+
+## [1.2.0] - 2026-10-25
+
+### Added
+
+- Dedicated developer storage and cleanup workflows: Developer Disk Map, Stale
+  Projects (with verified ZIP archiving), Xcode Deep Clean, Toolchains,
+  Environment Doctor (`macsweep doctor`), Local Snapshots, Virtual Machines,
+  IDE & Editor Caches, App Leftovers, and unified Updates.
+
 ### Changed
 
 - The user-facing product name and installed app bundle are consistently
@@ -203,7 +250,8 @@ Initial public release — a CLI-first native macOS system cleaner.
 - **Homebrew distribution** — build-from-source formula, no Apple Developer account
   or code signing required.
 
-[Unreleased]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.8...HEAD
+[Unreleased]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.1.4...v1.2.0
 [1.0.8]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.7...v1.0.8
 [1.0.6]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.4...v1.0.5

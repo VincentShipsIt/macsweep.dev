@@ -141,6 +141,20 @@ struct UserProtectionRuleDocument: Sendable {
         .joined(separator: "\n")
     }
 
+    /// Rules that other writers appended to this document's file, or nil when it changed in any other way.
+    func rulesAppended(in current: UserProtectionRuleDocument) -> [Entry]? {
+        func trimmedLines(_ document: Self) -> [String] {
+            var rendered = document.renderedContents.components(separatedBy: "\n")
+            while rendered.last?.isEmpty == true { rendered.removeLast() }
+            return rendered
+        }
+        let known = trimmedLines(self)
+        let latest = trimmedLines(current)
+        guard latest.starts(with: known) else { return nil }
+        let appended = current.entries.dropFirst(entries.count)
+        return appended.count == latest.count - known.count ? Array(appended) : nil
+    }
+
     static func parseEntry(_ rawLine: String) throws -> Entry {
         var candidate = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         let isException = candidate.hasPrefix("!")
@@ -199,7 +213,8 @@ struct UserProtectionRuleDocument: Sendable {
                 "Use the exception toggle instead of adding ! to the path."
             )
         }
-        guard !pattern.contains("\n"), !pattern.contains("\r"), !pattern.contains("\0") else {
+        // The same set `UserProtectionRules` splits on: any other separator would save one rule and load two.
+        guard pattern.rangeOfCharacter(from: .newlines) == nil, !pattern.contains("\0") else {
             throw UserProtectionRuleFileError.invalidPattern(
                 "Rules must contain exactly one text line."
             )

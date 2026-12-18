@@ -72,8 +72,11 @@ struct MacSweepApp: App {
                 // other TCC-protected folders before the developer clicks anything.
                 return
                 #else
+                let appState = appDelegate.appState
+                ScanScheduler.shared.refreshAuditCache = { await appState.refreshPassiveAudit() }
                 ScanScheduler.shared.register()
                 NotificationManager.shared.requestPermission()
+                await appState.ensureFreshPassiveAudit()
                 #endif
             }
             .onChange(of: showingOnboarding) { _, newValue in
@@ -90,6 +93,20 @@ private struct MacSweepCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Scan") {
+            Button("Refresh Passive Audit") {
+                Task { await appState.refreshPassiveAudit(includeAgent: false) }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(appState.isAuditing)
+
+            Button("Run Deep Agent Audit") {
+                Task { await appState.refreshPassiveAudit(includeAgent: true) }
+            }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+            .disabled(appState.isAuditing)
+
+            Divider()
+
             Button("Start Smart Care Scan") {
                 Task { await appState.quickScan() }
             }
@@ -118,15 +135,20 @@ private struct MacSweepCommands: Commands {
 
             Divider()
 
-            Button("Smart Care") {
-                appState.selectedFeature = .smartScan
+            Button("Queue") {
+                appState.selectedFeature = .auditQueue
             }
             .keyboardShortcut("1", modifiers: .command)
 
-            Button("Assistant") {
+            Button("Agent") {
                 appState.selectedFeature = .assistant
             }
             .keyboardShortcut("2", modifiers: .command)
+
+            Button("Smart Care") {
+                appState.selectedFeature = .smartScan
+            }
+            .keyboardShortcut("3", modifiers: .command)
         }
     }
 }

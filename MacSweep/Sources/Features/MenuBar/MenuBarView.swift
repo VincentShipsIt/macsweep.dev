@@ -42,6 +42,13 @@ struct MenuBarView: View {
         VStack(spacing: 0) {
             header
 
+            if let snapshot = appState.auditSnapshot {
+                Divider()
+                    .padding(.vertical, 6)
+
+                passiveAuditStrip(snapshot)
+            }
+
             Divider()
                 .padding(.vertical, 6)
 
@@ -114,6 +121,39 @@ struct MenuBarView: View {
         .glassControl(in: Capsule(), interactive: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MacSweep controls")
+    }
+
+    private func passiveAuditStrip(_ snapshot: PassiveAuditSnapshot) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "tray.full.fill")
+                .font(.subheadline)
+                .foregroundStyle(snapshot.readyBytes > 0 ? .green : .secondary)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(
+                    snapshot.readyBytes > 0
+                        ? "\(snapshot.readyBytes.formattedFileSize) ready to clean"
+                        : "Audit queue clean"
+                )
+                .font(.caption.weight(.semibold))
+
+                Text("Audited \(snapshot.generatedAt.formatted(.relative(presentation: .named)))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 6)
+
+            Button("Queue") {
+                navigateToFeature(.auditQueue)
+            }
+            .font(.caption2.weight(.semibold))
+            .glassButton(prominent: snapshot.readyBytes > 0)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .macSweepCompanionCard(radius: 10)
     }
 
     // MARK: - System Overview Grid

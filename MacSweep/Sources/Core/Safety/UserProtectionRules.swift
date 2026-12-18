@@ -6,6 +6,7 @@ enum UserProtectionRuleFileError: LocalizedError {
     case readFailed(URL, any Error)
     case writeFailed(URL, any Error)
     case unexpectedFile(URL)
+    case changedOnDisk(URL)
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +20,8 @@ enum UserProtectionRuleFileError: LocalizedError {
             "Couldn't save \(url.path): \(error.localizedDescription)"
         case .unexpectedFile(let url):
             "Refused to save an unexpected rule file at \(url.path)."
+        case .changedOnDisk(let url):
+            "\(url.path) changed after it was loaded, so nothing was saved."
         }
     }
 
@@ -32,6 +35,8 @@ enum UserProtectionRuleFileError: LocalizedError {
             "Check the file and home-directory permissions, then try again. Existing content was not changed."
         case .unexpectedFile:
             "Reload the rule files from Settings before saving again."
+        case .changedOnDisk:
+            "Reload the file, then make your change again."
         }
     }
 }
@@ -88,6 +93,54 @@ struct UserProtectionRuleStore {
         } catch {
             throw UserProtectionRuleFileError.readFailed(fileURL, error)
         }
+    }
+
+    /// Reads, changes and writes a rule file as one step, so the app, the CLI and the MCP server
+    /// cannot overwrite each other's rules.
+    @discardableResult
+    func update(
+        _ kind: UserProtectionRuleKind, _ change: (inout UserProtectionRuleDocument) throws -> Void
+    ) throws -> UserProtectionRuleDocument {
+        try withLock(for: kind) {
+            var document = try load(kind)
+            let original = document.renderedContents
+            try change(&document)
+            if document.renderedContents != original { try save(document) }
+            return document
+        }
+    }
+
+    /// Saves edits made to `loaded`. Rules appended to the file since then are kept after the
+    /// edited ones; any other change on disk throws instead of being overwritten.
+    func save(
+        _ entries: [UserProtectionRuleDocument.Entry], editedFrom loaded: UserProtectionRuleDocument
+    ) throws -> UserProtectionRuleDocument {
+        try update(loaded.kind) { document in
+            guard let appended = loaded.rulesAppended(in: document) else {
+                throw UserProtectionRuleFileError.changedOnDisk(loaded.fileURL)
+            }
+            var edited = loaded
+            try edited.replaceEntries(entries + appended)
+            document = edited
+        }
+    }
+
+    /// Locks the home directory itself: an atomic save replaces the rule file's inode, which
+    /// would strand a lock held on the file.
+    private func withLock<Result>(
+        for kind: UserProtectionRuleKind, _ body: () throws -> Result
+    ) throws -> Result {
+        let descriptor = open(homeURL.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor != -1 else { throw lockFailure(for: kind) }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else { throw lockFailure(for: kind) }
+        defer { flock(descriptor, LOCK_UN) }
+        return try body()
+    }
+
+    private func lockFailure(for kind: UserProtectionRuleKind) -> UserProtectionRuleFileError {
+        .writeFailed(
+            homeURL.appending(path: kind.filename), POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
     }
 
     func save(_ document: UserProtectionRuleDocument) throws {
@@ -149,7 +202,7 @@ struct UserProtectionRules: Sendable {
 
     private let ignoreRules: [Rule]
     private let protectRules: [Rule]
-    private let loadFailureReason: String?
+    let loadFailureReason: String?
 
     init(
         ignoreContents: String,

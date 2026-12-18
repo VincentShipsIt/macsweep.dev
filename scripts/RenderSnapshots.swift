@@ -19,7 +19,8 @@ import Darwin
 // that every feature screen lays out without crashing. If cacheDisplay yields an
 // empty bitmap it falls back to SwiftUI's ImageRenderer so we always emit a PNG.
 //
-// Run via scripts/render-screenshots.sh. Output: scripts/screenshots/NN-feature.png
+// Run via scripts/render-screenshots.sh. Output: scripts/screenshots/NN-feature.png,
+// except README images, which keep an unnumbered name (see `publishedSlugs`).
 @main
 struct SnapshotRenderer {
     @MainActor
@@ -39,7 +40,7 @@ struct SnapshotRenderer {
         for feature in Feature.allCases {
             index += 1
             let slug = feature.slug
-            let name = String(format: "%02d-%@", index, slug)
+            let name = snapshotName(index: index, slug: slug)
             let url = outDir.appendingPathComponent("\(name).png")
 
             // Keep missing-permission recovery deterministic on the three
@@ -68,7 +69,7 @@ struct SnapshotRenderer {
         // layouts that only render after a scan has completed.
         for (slug, view) in dataStateVariants(size: shellSize) {
             index += 1
-            let name = String(format: "%02d-%@", index, slug)
+            let name = snapshotName(index: index, slug: slug)
             let url = outDir.appendingPathComponent("\(name).png")
             let ok = renderToPNG(view, size: shellSize, to: url)
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -78,7 +79,7 @@ struct SnapshotRenderer {
 
         for (slug, view, size) in onboardingVariants() {
             index += 1
-            let name = String(format: "%02d-%@", index, slug)
+            let name = snapshotName(index: index, slug: slug)
             let url = outDir.appendingPathComponent("\(name).png")
             let ok = renderToPNG(view, size: size, to: url)
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -91,6 +92,19 @@ struct SnapshotRenderer {
         FileHandle.standardError.write(Data("SNAPSHOT_SUMMARY rendered=\(results.count) usable=\(good) dir=\(outDir.path)\n".utf8))
         print("SNAPSHOT_DONE \(results.count) \(good) \(outDir.path)")
         exit(0)
+    }
+
+    /// Slugs the README embeds. Their file names must survive screens being added
+    /// or reordered, so they carry no sequence number.
+    static let publishedSlugs: Set<String> = [
+        "agent-console",
+        "audit-queue-results",
+        "large-old-files-results",
+        "system-junk-results"
+    ]
+
+    static func snapshotName(index: Int, slug: String) -> String {
+        publishedSlugs.contains(slug) ? slug : String(format: "%02d-%@", index, slug)
     }
 
     @MainActor
@@ -177,6 +191,14 @@ struct SnapshotRenderer {
         let protectedArtifact = developerActivityFixture()
 
         return developerStateVariants(size: size) + [
+            ("audit-queue-results", wrap(
+                AuditQueueView(snapshot: sampleAuditSnapshot()),
+                appState: AppState(initialFullDiskAccess: true)
+            )),
+            ("agent-console", wrap(
+                AssistantView(),
+                appState: AppState(initialFullDiskAccess: true)
+            )),
             ("developer-activity-protection", wrap(
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Developer Tools").font(.largeTitle)
@@ -274,6 +296,92 @@ struct SnapshotRenderer {
                 PackageManagersView(snapshotItems: managedCleanupFixtures()), appState: AppState()
             )),
         ]
+    }
+
+    static func sampleAuditSnapshot() -> PassiveAuditSnapshot {
+        PassiveAuditSnapshot(
+            generatedAt: Date().addingTimeInterval(-900),
+            machineName: "Mac Studio",
+            diskTotalBytes: 2_000_000_000_000,
+            diskFreeBytes: 412_000_000_000,
+            agentProvider: "Claude CLI",
+            agentSummary: "14.4 GB of safe regenerable caches ready to clean and 38.6 GB of local AI weights & stale builds queued for review.",
+            candidates: [
+                AuditCandidate(
+                    path: "/Users/you/Library/Caches/ms-playwright",
+                    title: "Playwright Browser Binaries",
+                    detail: "Downloaded headless Chromium/Firefox/WebKit binaries. Safely regenerates on demand.",
+                    category: "AI & ML Storage",
+                    sizeBytes: 3_400_000_000,
+                    tier: .readyToClean,
+                    origin: .deterministic,
+                    moduleID: "assistant-watchlist",
+                    regeneratesAutomatically: true
+                ),
+                AuditCandidate(
+                    path: "/Users/you/Library/Caches/Google/Chrome/Default",
+                    title: "Chrome Browser Cache",
+                    detail: "Regenerable HTTP & GPU cache files.",
+                    category: "Browser & Web Caches",
+                    sizeBytes: 4_100_000_000,
+                    tier: .readyToClean,
+                    origin: .deterministic,
+                    moduleID: "browser-chrome",
+                    destinationFeature: Feature.browserCleanup.rawValue,
+                    regeneratesAutomatically: true
+                ),
+                AuditCandidate(
+                    path: "/Users/you/.npm/_cacache",
+                    title: "npm Package Cache",
+                    detail: "Cached package tarballs — regenerates automatically on install.",
+                    category: "Package Manager",
+                    sizeBytes: 6_900_000_000,
+                    tier: .readyToClean,
+                    origin: .agentDiscovery,
+                    moduleID: "ai-analysis",
+                    regeneratesAutomatically: true
+                ),
+                AuditCandidate(
+                    path: "/Users/you/.ollama/models",
+                    title: "Ollama Local Models",
+                    detail: "Local GGUF model weights. Review unused models before moving to Trash.",
+                    category: "AI & ML Storage",
+                    sizeBytes: 24_800_000_000,
+                    tier: .needsReview,
+                    origin: .deterministic,
+                    moduleID: "assistant-watchlist",
+                    destinationFeature: Feature.developerDiskMap.rawValue,
+                    regeneratesAutomatically: false
+                ),
+                AuditCandidate(
+                    path: "/Users/you/.cache/huggingface/hub",
+                    title: "Hugging Face Model Hub Cache",
+                    detail: "Older quantized checkpoints untouched for 4+ months.",
+                    category: "AI & ML Storage",
+                    sizeBytes: 13_800_000_000,
+                    tier: .needsReview,
+                    origin: .agentDiscovery,
+                    moduleID: "assistant-watchlist",
+                    destinationFeature: Feature.developerDiskMap.rawValue,
+                    regeneratesAutomatically: false
+                ),
+                AuditCandidate(
+                    path: "/Users/you/Library/LaunchAgents/com.example.oldtool.plist",
+                    title: "Orphaned Launch Items issue",
+                    detail: "The configured executable is missing: /usr/local/bin/old-tool",
+                    category: "Environment Doctor",
+                    sizeBytes: 0,
+                    tier: .environment,
+                    origin: .deterministic,
+                    moduleID: "environment-doctor",
+                    destinationFeature: Feature.environmentDoctor.rawValue,
+                    regeneratesAutomatically: false,
+                    isDirectory: false
+                ),
+            ],
+            warnings: [],
+            durationSeconds: 4.2
+        )
     }
 
     static func managedCleanupFixtures() -> [CleanupItem] {
@@ -807,8 +915,9 @@ struct SnapshotRenderer {
 extension Feature {
     var slug: String {
         switch self {
+        case .auditQueue: return "queue"
         case .smartScan: return "smart-care"
-        case .assistant: return "assistant"
+        case .assistant: return "agent"
         case .share: return "share"
         case .cleanupHistory: return "cleanup-history"
         case .systemJunk: return "system-junk"

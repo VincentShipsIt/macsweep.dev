@@ -33,13 +33,13 @@ private actor CacheAnalyzerCommandRecorder {
 /// must be exercised directly (the AI path is network-bound and out of scope).
 struct CacheAnalyzerTests {
     private static let validAIResponse = """
-    [{
+    {"findings":[{
       "path":"/Users/test/.cache/example",
       "size_estimate":"42 MB",
       "category":"Other",
       "regenerates_automatically":true,
       "reason":"Fixture"
-    }]
+    }]}
     """
 
     // MARK: - parseFastScanOutput
@@ -140,7 +140,13 @@ struct CacheAnalyzerTests {
         #expect(invocation.arguments.count == 4)
         #expect(invocation.arguments[0] == "-p")
         #expect(invocation.arguments[1] == "--json-schema")
-        #expect(invocation.arguments[2].contains(#""type": "array""#))
+        let schemaData = try #require(invocation.arguments[2].data(using: .utf8))
+        let schemaObject = try #require(
+            try JSONSerialization.jsonObject(with: schemaData) as? [String: Any]
+        )
+        #expect(schemaObject["type"] as? String == "object")
+        let properties = try #require(schemaObject["properties"] as? [String: Any])
+        #expect(properties["findings"] != nil)
         #expect(invocation.arguments[3] == "fixture prompt")
         #expect(invocation.timeout == 600)
         #expect(result.provider == "Claude CLI")
@@ -254,6 +260,19 @@ struct CacheAnalyzerTests {
         #expect(result.provider == nil)
         #expect(result.error ==
             "Claude CLI scan timed out after 600s: partial stderr")
+    }
+
+    @Test func parseAIFindingsAcceptsObjectRootAndLegacyArray() throws {
+        let fromObject = try #require(CacheAnalyzer.parseAIFindings(Self.validAIResponse, source: "AI Analysis"))
+        #expect(fromObject.count == 1)
+        #expect(fromObject.first?.path == "/Users/test/.cache/example")
+
+        let legacyArray = """
+        [{"path":"/Users/test/.cache/legacy","size_estimate":"10 MB","category":"Other","regenerates_automatically":true,"reason":"Legacy"}]
+        """
+        let fromArray = try #require(CacheAnalyzer.parseAIFindings(legacyArray, source: "AI Analysis"))
+        #expect(fromArray.count == 1)
+        #expect(fromArray.first?.path == "/Users/test/.cache/legacy")
     }
 
     @Test func timeoutFallsBackToPartialStdout() async {
