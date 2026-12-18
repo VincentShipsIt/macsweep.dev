@@ -50,10 +50,14 @@ struct AgentCleanupExecutor: Sendable {
                 ))
             }
         }
-        if !items.isEmpty, let reason = await engine.blockedReason(items: items) {
-            throw AgentCleanupPlanError.blocked(reason)
+        let preflight = await engine.preflight(items: items)
+        if let reason = preflight.blockedReason { throw AgentCleanupPlanError.blocked(reason) }
+        let planned = Dictionary(plan.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        skipped += preflight.busy.compactMap { item in
+            planned[AgentCleanupPlan.Item.key(module: item.module, path: item.planPath)]
+                .map { .init($0, outcome: .skipped, message: ScanEngine.busyItemReason) }
         }
-        return AgentCleanupReview(plan: plan, items: items, skipped: skipped, scanFailures: scan.failures)
+        return AgentCleanupReview(plan: plan, items: preflight.ready, skipped: skipped, scanFailures: scan.failures)
     }
 
     /// Runs the reviewed cleanup once and records what happened to each item.
@@ -73,6 +77,13 @@ struct AgentCleanupExecutor: Sendable {
                 ready.append((item, fresh))
             }
         }
+
+        // The review can stay open for a while. Leave out whatever became busy
+        // since; `clean` still measures the rest and refuses them all if unsure.
+        let busy = Set(await engine.preflight(items: ready.map(\.fresh)).busy.map(\.id))
+        entries += ready.filter { busy.contains($0.fresh.id) }
+            .map { .init($0.planned, outcome: .skipped, message: ScanEngine.busyItemReason) }
+        ready.removeAll { busy.contains($0.fresh.id) }
 
         guard !ready.isEmpty else {
             let plan = try store.finish(
@@ -169,14 +180,18 @@ public extension MacSweepHeadlessService {
             uniquingKeysWith: { first, _ in first }
         )
         let allowed = prepared.selectedItems.filter { refusals[$0.path.path] == nil }
-        let items = allowed.withoutOverlappingTargets().sorted { $0.size > $1.size }
+        let preflight = await cleanupPreflight(items: allowed.withoutOverlappingTargets())
+        let items = preflight.ready.sorted { $0.size > $1.size }
+        let busyIDs = Set(preflight.busy.map(\.id.uuidString))
         let plannedIDs = Set(items.map(\.id.uuidString))
         let allowedIDs = Set(allowed.map(\.id.uuidString))
 
         let retained = prepared.scan.findings.compactMap { finding -> AgentCleanupPlan.RetainedItem? in
             guard !plannedIDs.contains(finding.id) else { return nil }
             let reason: String
-            if allowedIDs.contains(finding.id) {
+            if busyIDs.contains(finding.id) {
+                reason = ScanEngine.busyItemReason
+            } else if allowedIDs.contains(finding.id) {
                 reason = "Already covered by another item in this plan."
             } else {
                 reason = refusals[finding.path] ?? finding.reviewReason ?? "Not part of the Smart Care recommendation."
@@ -189,7 +204,7 @@ public extension MacSweepHeadlessService {
             items: items.map(AgentCleanupPlan.Item.init),
             retained: retained,
             moduleErrors: prepared.scan.summary.errors,
-            blockedReason: await cleanupBlockedReason(items: items)
+            blockedReason: preflight.blockedReason
         )
         if !plan.items.isEmpty { try store.save(plan) }
         return plan

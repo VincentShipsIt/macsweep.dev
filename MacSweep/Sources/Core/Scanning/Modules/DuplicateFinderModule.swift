@@ -351,24 +351,17 @@ struct DuplicateSelector {
     }
 
     private func sortedByKeepPriority(_ files: [DuplicateFile]) -> [DuplicateFile] {
-        files.sorted { file1, file2 in
+        // Ranked once per file: one group can hold tens of thousands of copies.
+        let ranked = files.map { (file: $0, isInTrash: $0.isInTrash, priority: locationPriority($0.path)) }
+        return ranked.sorted { lhs, rhs in
             // Priority order (higher is better to keep):
             // 1. Not in trash
             // 2. In important location (Documents > Desktop > Pictures)
             // 3. Oldest (likely original)
-
-            if file1.isInTrash != file2.isInTrash {
-                return !file1.isInTrash  // Not in trash is better
-            }
-
-            let priority1 = locationPriority(file1.path)
-            let priority2 = locationPriority(file2.path)
-            if priority1 != priority2 {
-                return priority1 > priority2
-            }
-
-            return file1.createdDate < file2.createdDate  // Older is better
-        }
+            if lhs.isInTrash != rhs.isInTrash { return !lhs.isInTrash }
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            return lhs.file.createdDate < rhs.file.createdDate
+        }.map(\.file)
     }
 
     private func locationPriority(_ url: URL) -> Int {

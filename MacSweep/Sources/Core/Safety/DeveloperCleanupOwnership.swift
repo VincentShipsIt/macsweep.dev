@@ -49,7 +49,7 @@ enum DeveloperCleanupOwnership {
         let base = SafetyChecker.caseNormalized(home.path) + "/"
         if path.hasPrefix(base),
             url.pathComponents.contains(where: {
-                ["utm", "pvm"].contains(URL(fileURLWithPath: $0).pathExtension.lowercased())
+                ["utm", "pvm"].contains(($0 as NSString).pathExtension.lowercased())
             }) {
             return .virtualMachines
         }

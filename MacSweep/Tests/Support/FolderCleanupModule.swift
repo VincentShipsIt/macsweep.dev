@@ -26,8 +26,10 @@ struct FolderCleanupModule: ScanModule {
         }
         return try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().map { name in
             let url = folder.appendingPathComponent(name)
-            let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 ?? 0
-            return CleanupItem(id: UUID(), path: url, size: size, type: .file, module: id, moduleName: self.name)
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = attributes[.size] as? Int64 ?? 0
+            let type: CleanupItem.ItemType = attributes[.type] as? FileAttributeType == .typeDirectory ? .directory : .file
+            return CleanupItem(id: UUID(), path: url, size: size, type: type, module: id, moduleName: self.name)
         }
     }
 

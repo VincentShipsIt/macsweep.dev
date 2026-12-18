@@ -198,6 +198,17 @@ struct MCPServerTests {
         #expect(store.pendingRequests().isEmpty)
     }
 
+    /// A misspelled scope must not turn into a plan for everything.
+    @Test func dryRunRefusesArgumentsItWouldIgnore() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-mcp-cleanup")
+        let (server, _, _, _) = try cleanupServer(in: temp.url)
+        for arguments: [String: Any] in [
+            ["module_ids": ["folder"]], ["modules": "folder"], ["smart_care": "false"]
+        ] {
+            #expect(try await payload(server, "macsweep_dry_run", arguments).isError)
+        }
+    }
+
     @Test func missingAppIsReportedAndTheRequestKept() async throws {
         let temp = try TempTestDirectory(prefix: "macsweep-mcp-cleanup")
         let (server, store, _, _) = try cleanupServer(in: temp.url, appOpens: false)

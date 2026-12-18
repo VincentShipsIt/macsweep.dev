@@ -160,13 +160,22 @@ struct AgentCleanupExecutorTests {
         let plan: AgentCleanupPlan
         let executor: AgentCleanupExecutor
 
-        init(limit: Int64? = nil, _ configure: (inout FolderCleanupModule) -> Void = { _ in }) async throws {
+        init(
+            limit: Int64? = nil,
+            lockedFolder: Bool? = nil,
+            _ configure: (inout FolderCleanupModule) -> Void = { _ in }
+        ) async throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("macsweep-agent-cleanup-\(UUID().uuidString)")
             folder = root.appendingPathComponent("files")
+            inner = folder.appendingPathComponent("d/inner")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (index, name) in ["a", "b", "c"].enumerated() {
                 try Data(count: 100 * (index + 1)).write(to: folder.appendingPathComponent(name))
+            }
+            if let lockedFolder {
+                try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+                if lockedFolder { try Self.setLocked(true, inner) }
             }
             var module = FolderCleanupModule(folder: folder)
             module.scanFailureMarker = root.appendingPathComponent("scan-fails")
@@ -189,7 +198,20 @@ struct AgentCleanupExecutorTests {
             ))
         }
 
-        deinit { try? FileManager.default.removeItem(at: root) }
+        deinit {
+            try? setInnerLocked(false)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        /// A folder inside the item "d". Locking it makes "d" impossible to
+        /// measure without changing "d" itself.
+        let inner: URL
+
+        func setInnerLocked(_ locked: Bool) throws { try Self.setLocked(locked, inner) }
+
+        private static func setLocked(_ locked: Bool, _ inner: URL) throws {
+            try FileManager.default.setAttributes([.posixPermissions: locked ? 0 : 0o755], ofItemAtPath: inner.path)
+        }
 
         var remaining: [String] {
             ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
@@ -289,6 +311,45 @@ struct AgentCleanupExecutorTests {
         #expect(review.items.isEmpty)
         #expect(review.scanFailures.count == 1)
         #expect(fixture.store.plan(id: fixture.plan.id)?.state == .requested)
+    }
+
+    @Test func itemThatCannotBeMeasuredIsLeftOutOfThePlan() async throws {
+        let fixture = try await Fixture(lockedFolder: true)
+        #expect(fixture.plan.blockedReason == nil)
+        #expect(fixture.plan.items.map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["c", "b", "a"])
+        #expect(fixture.plan.retained.map(\.reason) == [ScanEngine.busyItemReason])
+    }
+
+    @Test func itemThatCannotBeMeasuredAtReviewIsSkipped() async throws {
+        let fixture = try await Fixture(lockedFolder: false)
+        #expect(fixture.plan.items.count == 4)
+        try fixture.setInnerLocked(true)
+
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        #expect(review.items.count == 3)
+        #expect(review.skipped.map(\.message) == [ScanEngine.busyItemReason])
+    }
+
+    @Test func itemThatCannotBeMeasuredAfterReviewIsSkipped() async throws {
+        let fixture = try await Fixture(lockedFolder: false)
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        #expect(review.items.count == 4)
+        try fixture.setInnerLocked(true)
+
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .completed)
+        #expect(outcome("d", in: result.plan) == .skipped)
+        #expect(result.plan.receipt?.count(.removed) == 3)
+        #expect(fixture.remaining == ["d"])
+    }
+
+    @Test func leavingOutABusyItemDoesNotLiftTheSizeLimit() async throws {
+        let fixture = try await Fixture(limit: 500, lockedFolder: false)
+        try fixture.setInnerLocked(true)
+        await #expect(throws: AgentCleanupPlanError.self) {
+            _ = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        }
+        #expect(fixture.remaining == ["a", "b", "c", "d"])
     }
 
     @Test func sizeLimitStillAppliesToApprovedPlans() async throws {

@@ -415,10 +415,24 @@ actor ScanEngine {
         }
     }
 
-    /// Why `clean` would refuse `items` outright, whatever the user confirms.
-    func blockedReason(items: [CleanupItem]) -> String? {
-        guard case .blocked(let reason) = deletionGuard.preflightCheck(items: items) else { return nil }
-        return reason
+    /// Shown for an item that `preflight` leaves out.
+    static let busyItemReason = "It is changing or can't be read right now."
+
+    /// What `clean` would accept of `items`. Items that can't be measured are
+    /// left out so one busy file doesn't stop the rest; `blockedReason` says why
+    /// what remains would still be refused, whatever the user confirms.
+    func preflight(items: [CleanupItem]) -> (ready: [CleanupItem], busy: [CleanupItem], blockedReason: String?) {
+        var ready = items
+        var busy: [CleanupItem] = []
+        // Another file can start changing between rounds, so try a few times.
+        for attempt in 0... {
+            guard !ready.isEmpty, case .blocked(let reason) = deletionGuard.preflightCheck(items: ready) else { break }
+            guard reason == DeletionGuard.unmeasurableReason, attempt < 3 else { return (ready, busy, reason) }
+            let split = deletionGuard.separatingUnmeasurable(ready)
+            ready = split.measurable
+            busy += split.unmeasurable
+        }
+        return (ready, busy, nil)
     }
 
     private func performClean(

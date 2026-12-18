@@ -158,7 +158,18 @@ public struct MCPServer: Sendable {
                 return toolSuccess(encodeCodable(report))
 
             case "macsweep_dry_run":
+                // A misread argument would quietly plan more than was asked for.
+                let unknown = Set(arguments.keys).subtracting(["modules", "smart_care"]).sorted()
+                guard unknown.isEmpty else {
+                    return toolError("Unsupported arguments: \(unknown.joined(separator: ", ")). Use modules or smart_care.")
+                }
                 let modules = arguments["modules"] as? [String]
+                guard arguments["modules"] == nil || modules != nil else {
+                    return toolError("modules must be a list of module IDs.")
+                }
+                guard arguments["smart_care"] == nil || arguments["smart_care"] is Bool else {
+                    return toolError("smart_care must be true or false.")
+                }
                 // Explicit modules replace Smart Care; the selection rejects both together.
                 let smartCare = arguments["smart_care"] as? Bool ?? (modules == nil)
                 let plan = try await headlessService.createAgentCleanupPlan(
@@ -269,7 +280,8 @@ public struct MCPServer: Sendable {
                     "properties": [
                         "smart_care": ["type": "boolean", "description": "Plan only what Smart Care recommends (default true unless modules are given)."],
                         "modules": ["type": "array", "items": ["type": "string"], "description": "Module IDs to plan instead of Smart Care, including items that need review."]
-                    ]
+                    ],
+                    "additionalProperties": false
                 ]
             ],
             [
