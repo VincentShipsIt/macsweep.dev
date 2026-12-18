@@ -53,6 +53,62 @@ final class DuplicateFinderModuleTests {
         #expect(items.first?.path.lastPathComponent.hasPrefix("real-") == true)
     }
 
+    // MARK: - Unreadable files
+
+    /// Reads on a write-only handle fail after a successful open, as reads of a cloud-only
+    /// file do (EDEADLK). The failure must throw; the legacy read API aborts the process.
+    @Test func readFailureAfterOpenThrows() throws {
+        let url = try write(Data(count: 2_097_152), "unreadable.bin")
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        let module = DuplicateFinderModule()
+        #expect(throws: (any Error).self) { try module.partialHash(handle, size: 2_097_152) }
+        #expect(throws: (any Error).self) { try module.streamingFullHash(handle, size: 2_097_152) }
+    }
+
+    @Test func fileThatChangedSizeIsNotHashed() throws {
+        let url = try write(Data(count: 2_097_152), "shrunk.bin")
+        let module = DuplicateFinderModule()
+        #expect(throws: (any Error).self) { try module.streamingFullHash(url, size: 3_145_728) }
+        #expect(throws: (any Error).self) { try module.partialHash(url, size: 5_242_880) }
+        #expect(throws: Never.self) { try module.streamingFullHash(url, size: 2_097_152) }
+    }
+
+    @Test func grownFileIsRejectedWithoutReadingAllOfIt() throws {
+        let url = try write(Data(count: 8_388_608), "grown.bin")
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let module = DuplicateFinderModule()
+        #expect(throws: (any Error).self) { try module.streamingFullHash(handle, size: 16_384) }
+        #expect(try handle.offset() <= 1_048_576)
+    }
+
+    @Test func cancelledHashStopsEarly() async throws {
+        let url = try write(Data(count: 8_388_608), "cancelled.bin")
+        let offset = try await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let module = DuplicateFinderModule()
+            #expect(throws: CancellationError.self) { try module.streamingFullHash(handle, size: 8_388_608) }
+            return try handle.offset()
+        }.value
+        #expect(offset <= 1_048_576)
+    }
+
+    @Test func cloudOnlyCopiesAreNeverReported() async throws {
+        for name in ["local-a.bin", "local-b.bin", "cloud.bin"] {
+            try write(Data(count: 1_572_864), name)
+        }
+        var module = DuplicateFinderModule()
+        module.searchPaths = [tempDir]
+        module.isCloudOnly = { $0.lastPathComponent == "cloud.bin" }
+
+        let groups = try await module.scanReviewGroups()
+        #expect(groups.count == 1)
+        #expect(Set(groups.flatMap(\.items).map(\.path.lastPathComponent)) == ["local-a.bin", "local-b.bin"])
+    }
+
     // MARK: - Parallel dispatch across size-groups
 
     @Test func scanFindsEveryDuplicateGroupWhenHashedConcurrently() async throws {
