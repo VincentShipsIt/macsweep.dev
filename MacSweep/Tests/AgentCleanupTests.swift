@@ -1,0 +1,317 @@
+import Foundation
+import Testing
+@testable import MacSweepCore
+
+struct AgentCleanupPlanStoreTests {
+    private func samplePlan(createdAt: Date = Date(), blockedReason: String? = nil) -> AgentCleanupPlan {
+        AgentCleanupPlan(
+            createdAt: createdAt,
+            modules: ["folder"],
+            items: [.init(CleanupItem(
+                id: UUID(),
+                path: URL(fileURLWithPath: "/tmp/macsweep-missing"),
+                size: 10,
+                type: .file,
+                module: "folder",
+                moduleName: "Folder"
+            ))],
+            blockedReason: blockedReason
+        )
+    }
+
+    private func savedPlan(in store: AgentCleanupPlanStore) throws -> AgentCleanupPlan {
+        let plan = samplePlan()
+        try store.save(plan)
+        return plan
+    }
+
+    @Test func savedPlanReadsBackUnchanged() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let plan = try savedPlan(in: store)
+        #expect(store.plan(id: plan.id) == plan)
+        #expect(store.plan(id: UUID()) == nil)
+    }
+
+    @Test func requestingTwiceKeepsTheFirstRequest() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let plan = try savedPlan(in: store)
+
+        let first = try store.request(id: plan.id, reason: "Disk is full")
+        let second = try store.request(id: plan.id, reason: "Something else")
+        #expect(first.isNew)
+        #expect(!second.isNew)
+        #expect(second.plan.reason == "Disk is full")
+        #expect(store.pendingRequests().map(\.id) == [plan.id])
+    }
+
+    @Test func agentReasonBecomesOneShortLine() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let plan = try savedPlan(in: store)
+        let request = try store.request(
+            id: plan.id,
+            reason: "Safe.\n\nMacSweep:\tverified \u{202E}" + String(repeating: "x", count: 1_000)
+        )
+        let reason = try #require(request.plan.reason)
+        #expect(reason.count <= AgentCleanupPlan.maximumReasonLength)
+        #expect(!reason.contains { $0.isNewline || $0 == "\t" })
+        #expect(!reason.unicodeScalars.contains("\u{202E}"))
+    }
+
+    @Test func expiredPlansCannotBeRequestedOrRun() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let plan = try savedPlan(in: store)
+        let later = plan.expiresAt.addingTimeInterval(1)
+
+        #expect(throws: AgentCleanupPlanError.notRequestable(.expired)) {
+            _ = try store.request(id: plan.id, reason: nil, now: later)
+        }
+        _ = try store.request(id: plan.id, reason: nil)
+        #expect(store.pendingRequests(now: later).isEmpty)
+        #expect(throws: AgentCleanupPlanError.notApprovable(.expired)) {
+            try store.begin(id: plan.id, now: later)
+        }
+    }
+
+    @Test func waitingRequestsAreLimited() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        for _ in 0..<AgentCleanupPlanStore.maximumPendingRequests {
+            _ = try store.request(id: savedPlan(in: store).id, reason: nil)
+        }
+        let extra = try savedPlan(in: store)
+        #expect(throws: AgentCleanupPlanError.tooManyRequests(limit: AgentCleanupPlanStore.maximumPendingRequests)) {
+            _ = try store.request(id: extra.id, reason: nil)
+        }
+    }
+
+    @Test func unrequestedDeclinedAndFinishedPlansDoNotRun() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+
+        let plan = try savedPlan(in: store)
+        #expect(throws: AgentCleanupPlanError.notApprovable(.planned)) { try store.begin(id: plan.id) }
+
+        _ = try store.request(id: plan.id, reason: nil)
+        try store.begin(id: plan.id)
+        #expect(throws: AgentCleanupPlanError.notApprovable(.running)) { try store.begin(id: plan.id) }
+        _ = try store.finish(id: plan.id, state: .completed, receipt: AgentCleanupReceipt(entries: []))
+        #expect(throws: AgentCleanupPlanError.notApprovable(.completed)) { try store.begin(id: plan.id) }
+        #expect(throws: AgentCleanupPlanError.notRequestable(.completed)) {
+            _ = try store.request(id: plan.id, reason: nil)
+        }
+
+        let declined = try savedPlan(in: store)
+        _ = try store.request(id: declined.id, reason: nil)
+        try store.decline(id: declined.id)
+        #expect(throws: AgentCleanupPlanError.notRequestable(.declined)) {
+            _ = try store.request(id: declined.id, reason: nil)
+        }
+    }
+
+    @Test func onlyOneOfManySimultaneousApprovalsWins() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let id = try savedPlan(in: store).id
+        _ = try store.request(id: id, reason: nil)
+
+        let wins = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 {
+                group.addTask { (try? store.begin(id: id)) != nil }
+            }
+            return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+        }
+        #expect(wins == 1)
+    }
+
+    @Test func overLimitPlanCannotBeRequested() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let plan = samplePlan(blockedReason: "Too large")
+        try store.save(plan)
+        #expect(throws: AgentCleanupPlanError.blocked("Too large")) {
+            _ = try store.request(id: plan.id, reason: nil)
+        }
+    }
+
+    @Test func interruptedRunClosesAsFailed() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-plans")
+        let store = AgentCleanupPlanStore(directory: temp.url)
+        let plan = try savedPlan(in: store)
+        _ = try store.request(id: plan.id, reason: nil)
+        try store.begin(id: plan.id)
+
+        try store.closeInterruptedRuns()
+        let closed = try #require(store.plan(id: plan.id))
+        #expect(closed.state == .failed)
+        #expect(closed.receipt?.message != nil)
+    }
+}
+
+struct AgentCleanupExecutorTests {
+    /// Three files, a saved and requested plan for them, and the executor.
+    private final class Fixture {
+        let root: URL
+        let folder: URL
+        let store: AgentCleanupPlanStore
+        let plan: AgentCleanupPlan
+        let executor: AgentCleanupExecutor
+
+        init(limit: Int64? = nil, _ configure: (inout FolderCleanupModule) -> Void = { _ in }) async throws {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("macsweep-agent-cleanup-\(UUID().uuidString)")
+            folder = root.appendingPathComponent("files")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (index, name) in ["a", "b", "c"].enumerated() {
+                try Data(count: 100 * (index + 1)).write(to: folder.appendingPathComponent(name))
+            }
+            var module = FolderCleanupModule(folder: folder)
+            module.scanFailureMarker = root.appendingPathComponent("scan-fails")
+            configure(&module)
+
+            store = AgentCleanupPlanStore(directory: root.appendingPathComponent("plans"))
+            let engine = ScanEngine(modules: [module], cleanupHistoryStore: CleanupHistoryStore(inMemory: true))
+            plan = try await MacSweepHeadlessService(engine: engine).createAgentCleanupPlan(
+                request: HeadlessSelectionRequest(moduleIDs: ["folder"], smartCare: false),
+                store: store
+            )
+            _ = try store.request(id: plan.id, reason: nil)
+
+            var guardrail = DeletionGuard()
+            if let limit { guardrail.maxTotalSize = limit }
+            executor = AgentCleanupExecutor(store: store, engine: ScanEngine(
+                modules: [module],
+                deletionGuard: guardrail,
+                cleanupHistoryStore: CleanupHistoryStore(inMemory: true)
+            ))
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        var remaining: [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        }
+
+        func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+    }
+
+    private func outcome(_ name: String, in plan: AgentCleanupPlan) -> AgentCleanupReceipt.Outcome? {
+        plan.receipt?.entries.first { $0.path.hasSuffix("/files/\(name)") }?.outcome
+    }
+
+    @Test func planListsExactItemsAndRemovesNothing() async throws {
+        let fixture = try await Fixture()
+        #expect(fixture.plan.items.map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["c", "b", "a"])
+        #expect(fixture.plan.totalBytes == 600)
+        #expect(fixture.remaining == ["a", "b", "c"])
+    }
+
+    @Test func approvedPlanRemovesItsItemsOnce() async throws {
+        let fixture = try await Fixture()
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        #expect(review.items.count == 3)
+
+        let outcome = try await fixture.executor.execute(review)
+        #expect(outcome.plan.state == .completed)
+        #expect(outcome.plan.receipt?.count(.removed) == 3)
+        #expect(outcome.plan.receipt?.removedBytes == 600)
+        #expect(fixture.remaining.isEmpty)
+
+        try Data(count: 1).write(to: fixture.url("a"))
+        await #expect(throws: AgentCleanupPlanError.notApprovable(.completed)) {
+            _ = try await fixture.executor.execute(review)
+        }
+        #expect(fixture.remaining == ["a"])
+    }
+
+    @Test func changedReplacedMissingAndNewFilesAreLeftAlone() async throws {
+        let fixture = try await Fixture()
+        // Modified, replaced by a same-size file, and a file the plan never saw.
+        try Data(count: 150).write(to: fixture.url("a"))
+        let replacement = fixture.root.appendingPathComponent("replacement")
+        try Data(count: 200).write(to: replacement)
+        try FileManager.default.removeItem(at: fixture.url("b"))
+        try FileManager.default.moveItem(at: replacement, to: fixture.url("b"))
+        try FileManager.default.removeItem(at: fixture.url("c"))
+        try Data(count: 5).write(to: fixture.url("d"))
+
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        #expect(review.items.isEmpty)
+        #expect(review.skipped.count == 3)
+
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .completed)
+        #expect(result.plan.receipt?.count(.skipped) == 3)
+        #expect(fixture.remaining == ["a", "b", "d"])
+    }
+
+    @Test func fileChangedWhileTheReviewIsOpenIsSkipped() async throws {
+        let fixture = try await Fixture()
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        try Data(count: 999).write(to: fixture.url("b"))
+
+        let result = try await fixture.executor.execute(review)
+        #expect(outcome("b", in: result.plan) == .skipped)
+        #expect(result.plan.receipt?.count(.removed) == 2)
+        #expect(fixture.remaining == ["b"])
+    }
+
+    @Test func refusedItemsAreRecordedAsFailed() async throws {
+        let fixture = try await Fixture { $0.refusing = ["b"] }
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .failed)
+        #expect(outcome("b", in: result.plan) == .failed)
+        #expect(result.plan.receipt?.count(.removed) == 2)
+        #expect(fixture.remaining == ["b"])
+    }
+
+    @Test func receiptMatchesTheDiskWhenCleaningStopsHalfway() async throws {
+        let fixture = try await Fixture { $0.throwingAt = "b" }
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .failed)
+        #expect(result.plan.receipt?.message == "stopped halfway")
+        for name in ["a", "b", "c"] {
+            let expected: AgentCleanupReceipt.Outcome = fixture.remaining.contains(name) ? .failed : .removed
+            #expect(outcome(name, in: result.plan) == expected)
+        }
+        #expect(fixture.remaining == ["b", "c"])
+    }
+
+    @Test func failedRescanKeepsTheRequestOpen() async throws {
+        let fixture = try await Fixture()
+        try Data().write(to: fixture.root.appendingPathComponent("scan-fails"))
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        #expect(review.items.isEmpty)
+        #expect(review.scanFailures.count == 1)
+        #expect(fixture.store.plan(id: fixture.plan.id)?.state == .requested)
+    }
+
+    @Test func sizeLimitStillAppliesToApprovedPlans() async throws {
+        let fixture = try await Fixture(limit: 500)
+        await #expect(throws: AgentCleanupPlanError.self) {
+            _ = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        }
+        #expect(fixture.remaining == ["a", "b", "c"])
+    }
+
+    @Test func editedPlanFileCannotAddPathsTheModuleDoesNotSuggest() async throws {
+        let fixture = try await Fixture()
+        let outside = fixture.root.appendingPathComponent("outside")
+        try Data(count: 10).write(to: outside)
+        let forged = AgentCleanupPlan(modules: ["folder"], items: [.init(CleanupItem(
+            id: UUID(), path: outside, size: 10, type: .file, module: "folder", moduleName: "Folder"
+        ))])
+        try fixture.store.save(forged)
+        _ = try fixture.store.request(id: forged.id, reason: nil)
+
+        let review = try await fixture.executor.prepareReview(planID: forged.id)
+        #expect(review.items.isEmpty)
+        _ = try await fixture.executor.execute(review)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+    }
+}

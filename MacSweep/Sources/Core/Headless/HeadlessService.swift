@@ -103,6 +103,10 @@ public actor MacSweepHeadlessService {
         )
     }
 
+    func cleanupBlockedReason(items: [CleanupItem]) async -> String? {
+        items.isEmpty ? nil : await engine.blockedReason(items: items)
+    }
+
     private func collectSelection(for request: HeadlessSelectionRequest) async throws -> SelectionSnapshot {
         let modules = try await resolveModules(moduleIDs: request.moduleIDs, smartCare: request.smartCare)
         let executedModuleIDs = modules.map(\.id)

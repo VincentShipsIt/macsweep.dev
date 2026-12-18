@@ -1,0 +1,49 @@
+import Foundation
+@testable import MacSweepCore
+
+/// Lists the files in one folder on every scan and really removes them on
+/// clean, so agent cleanup tests can watch the disk.
+struct FolderCleanupModule: ScanModule {
+    struct Failure: LocalizedError {
+        let errorDescription: String?
+    }
+
+    let id = "folder"
+    let name = "Folder"
+    let description = "Test folder"
+    let icon = "folder"
+    let folder: URL
+    /// Files reported as failed and left in place.
+    var refusing: Set<String> = []
+    /// Throws when reaching this file, after removing the ones before it.
+    var throwingAt: String?
+    /// While this file exists, scans fail.
+    var scanFailureMarker: URL?
+
+    func scan() async throws -> [CleanupItem] {
+        if let scanFailureMarker, FileManager.default.fileExists(atPath: scanFailureMarker.path) {
+            throw Failure(errorDescription: "folder is unreadable")
+        }
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().map { name in
+            let url = folder.appendingPathComponent(name)
+            let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 ?? 0
+            return CleanupItem(id: UUID(), path: url, size: size, type: .file, module: id, moduleName: self.name)
+        }
+    }
+
+    func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
+        var errors: [CleanupError] = []
+        var freed: Int64 = 0
+        for item in items.sorted(by: { $0.path.path < $1.path.path }) {
+            let name = item.path.lastPathComponent
+            if !dryRun, name == throwingAt { throw Failure(errorDescription: "stopped halfway") }
+            if !dryRun, refusing.contains(name) {
+                errors.append(CleanupError(path: item.path, message: "in use"))
+                continue
+            }
+            if !dryRun { try FileManager.default.removeItem(at: item.path) }
+            freed += item.size
+        }
+        return CleanupResult(itemsProcessed: items.count - errors.count, bytesFreed: freed, errors: errors)
+    }
+}

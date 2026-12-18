@@ -5,24 +5,31 @@ import MacSweepCore
 ///
 /// Speaks newline-delimited JSON-RPC 2.0 over stdin/stdout so local coding
 /// agents (Claude Code, Codex, Cursor, Claude Desktop, T3) can read MacSweep's
-/// passive audit cache, inspect disk usage, run Environment Doctor, preview
-/// dry-run cleanup plans, and add `~/.macsweepprotect` rules without a hosted
-/// cloud backend.
+/// passive audit cache, inspect disk usage, run Environment Doctor, plan
+/// cleanups, ask the person at the Mac to run one, and add
+/// `~/.macsweepprotect` rules without a hosted cloud backend.
 ///
-/// Safety contract: every tool exposed by `macsweep mcp` is strictly read-only
-/// or writes only to `~/.macsweepprotect`. No files are deleted over MCP.
+/// Safety contract: no tool deletes files, and no tool can approve a cleanup.
+/// `macsweep_request_cleanup` only marks a saved plan as requested. The app then
+/// scans again, shows the items and cleans after the person confirms.
 public struct MCPServer: Sendable {
     public static let protocolVersion = "2024-11-05"
 
     private let auditService: PassiveAuditService
     private let headlessService: MacSweepHeadlessService
+    private let planStore: AgentCleanupPlanStore
+    private let openApp: @Sendable () async -> Bool
 
     public init(
         auditService: PassiveAuditService = PassiveAuditService(),
-        headlessService: MacSweepHeadlessService = MacSweepHeadlessService()
+        headlessService: MacSweepHeadlessService = MacSweepHeadlessService(),
+        planStore: AgentCleanupPlanStore = .shared,
+        openApp: @escaping @Sendable () async -> Bool = { await MacSweepAppLauncher.open() }
     ) {
         self.auditService = auditService
         self.headlessService = headlessService
+        self.planStore = planStore
+        self.openApp = openApp
     }
 
     public func runStdio() async -> Int32 {
@@ -154,16 +161,44 @@ public struct MCPServer: Sendable {
                 let modules = arguments["modules"] as? [String]
                 // Explicit modules replace Smart Care; the selection rejects both together.
                 let smartCare = arguments["smart_care"] as? Bool ?? (modules == nil)
-                let plan = try await headlessService.prepareCleanup(
-                    request: HeadlessSelectionRequest(moduleIDs: modules, smartCare: smartCare)
+                let plan = try await headlessService.createAgentCleanupPlan(
+                    request: HeadlessSelectionRequest(moduleIDs: modules, smartCare: smartCare),
+                    store: planStore
                 )
-                return toolSuccess(encodeCodable([
-                    "reclaimableBytes": "\(plan.cleanupPreview.bytesFreed)",
-                    "itemsCount": "\(plan.cleanupPreview.itemsProcessed)",
-                    "summary": plan.scan.summary.errors.isEmpty
-                        ? "Dry run complete (no files deleted)."
-                        : "Dry run completed with \(plan.scan.summary.errors.count) module warnings."
-                ]))
+                return toolSuccess(encodeCodable(MCPDryRunResponse(plan)))
+
+            case "macsweep_request_cleanup":
+                // Anything beyond the plan ID and a reason would be ignored, so
+                // refuse it: an agent must not think it narrowed the cleanup.
+                let unknown = Set(arguments.keys).subtracting(["plan_id", "reason"]).sorted()
+                guard unknown.isEmpty else {
+                    return toolError("Unsupported arguments: \(unknown.joined(separator: ", ")). A cleanup can only be requested by plan_id.")
+                }
+                let request = try planStore.request(
+                    id: try planID(from: arguments),
+                    reason: arguments["reason"] as? String
+                )
+                var nextStep: String?
+                if request.isNew, await !openApp() {
+                    nextStep = "The request is saved, but MacSweep could not be opened. "
+                        + "Ask the person to open MacSweep and review it in the Queue. Nothing has been removed."
+                }
+                return toolSuccess(encodeCodable(
+                    MCPCleanupStatusResponse(request.plan, page: nil, nextStep: nextStep)
+                ))
+
+            case "macsweep_cleanup_status":
+                guard let plan = planStore.plan(id: try planID(from: arguments)) else {
+                    throw AgentCleanupPlanError.notFound
+                }
+                let offset = max(0, arguments["offset"] as? Int ?? 0)
+                let limit = min(
+                    MCPCleanupStatusResponse.maximumLimit,
+                    max(1, arguments["limit"] as? Int ?? MCPCleanupStatusResponse.defaultLimit)
+                )
+                return toolSuccess(encodeCodable(
+                    MCPCleanupStatusResponse(plan, page: (offset, limit))
+                ))
 
             case "macsweep_protect_path":
                 guard let path = arguments["path"] as? String, !path.isEmpty else {
@@ -178,6 +213,13 @@ public struct MCPServer: Sendable {
         } catch {
             return toolError(error.localizedDescription)
         }
+    }
+
+    private func planID(from arguments: [String: Any]) throws -> UUID {
+        guard let text = arguments["plan_id"] as? String, let id = UUID(uuidString: text) else {
+            throw AgentCleanupPlanError.invalidID
+        }
+        return id
     }
 
     private static func toolDefinitions() -> [[String: Any]] {
@@ -196,11 +238,13 @@ public struct MCPServer: Sendable {
             [
                 "name": "macsweep_disk_space",
                 "description": "Return current startup volume capacity, used bytes, and free space.",
+                "annotations": ["readOnlyHint": true],
                 "inputSchema": ["type": "object", "properties": [:]]
             ],
             [
                 "name": "macsweep_space_lens",
                 "description": "Measure top space-consuming folders under a path (read-only).",
+                "annotations": ["readOnlyHint": true],
                 "inputSchema": [
                     "type": "object",
                     "properties": [
@@ -213,16 +257,46 @@ public struct MCPServer: Sendable {
             [
                 "name": "macsweep_doctor",
                 "description": "Run MacSweep Environment Doctor (orphan launch items, broken symlinks, PATH checks, Homebrew doctor).",
+                "annotations": ["readOnlyHint": true],
                 "inputSchema": ["type": "object", "properties": [:]]
             ],
             [
                 "name": "macsweep_dry_run",
-                "description": "Preview an exact safety-checked cleanup plan without deleting any files.",
+                "description": "Scan and save an exact cleanup plan without deleting anything. Returns a planId (valid for 24 hours), the largest items, what was kept and why, and modules that failed to scan.",
+                "annotations": ["readOnlyHint": true],
                 "inputSchema": [
                     "type": "object",
                     "properties": [
-                        "smart_care": ["type": "boolean", "description": "Use the Smart Care safe default module set (default true unless modules are given)."],
-                        "modules": ["type": "array", "items": ["type": "string"], "description": "Optional explicit module IDs."]
+                        "smart_care": ["type": "boolean", "description": "Plan only what Smart Care recommends (default true unless modules are given)."],
+                        "modules": ["type": "array", "items": ["type": "string"], "description": "Module IDs to plan instead of Smart Care, including items that need review."]
+                    ]
+                ]
+            ],
+            [
+                "name": "macsweep_request_cleanup",
+                "description": "Ask the person at the Mac to run a saved plan. This never deletes anything and you can't approve it: MacSweep opens, scans again, skips anything that changed, and cleans only if they confirm. Poll macsweep_cleanup_status for the result.",
+                "annotations": ["readOnlyHint": false, "destructiveHint": true, "idempotentHint": true],
+                "inputSchema": [
+                    "type": "object",
+                    "required": ["plan_id"],
+                    "additionalProperties": false,
+                    "properties": [
+                        "plan_id": ["type": "string", "description": "The planId returned by macsweep_dry_run."],
+                        "reason": ["type": "string", "description": "One short sentence for the person on why you suggest this (up to 280 characters)."]
+                    ]
+                ]
+            ],
+            [
+                "name": "macsweep_cleanup_status",
+                "description": "Read a plan's state (planned, requested, running, completed, failed, declined, expired), its items, and after cleaning a receipt of what was removed, skipped or failed.",
+                "annotations": ["readOnlyHint": true],
+                "inputSchema": [
+                    "type": "object",
+                    "required": ["plan_id"],
+                    "properties": [
+                        "plan_id": ["type": "string", "description": "The planId returned by macsweep_dry_run."],
+                        "offset": ["type": "integer", "description": "First item to return (default 0). Use nextOffset from the previous page."],
+                        "limit": ["type": "integer", "description": "Items to return, from 1 to 200 (default 50)."]
                     ]
                 ]
             ],

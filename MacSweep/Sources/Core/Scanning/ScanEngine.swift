@@ -415,6 +415,12 @@ actor ScanEngine {
         }
     }
 
+    /// Why `clean` would refuse `items` outright, whatever the user confirms.
+    func blockedReason(items: [CleanupItem]) -> String? {
+        guard case .blocked(let reason) = deletionGuard.preflightCheck(items: items) else { return nil }
+        return reason
+    }
+
     private func performClean(
         items: [CleanupItem],
         dryRun: Bool,
