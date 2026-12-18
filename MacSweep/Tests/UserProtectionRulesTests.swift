@@ -187,4 +187,74 @@ struct UserProtectionRulesTests {
         }
         #expect(try String(contentsOf: fileURL, encoding: .utf8) == originalContents)
     }
+
+    @Test(arguments: ["\n", "\r", "\r\n", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"])
+    func patternsCannotContainALineSeparator(separator: String) throws {
+        let temp = try TempTestDirectory(prefix: "MacSweepRuleSeparatorTests")
+        var document = try UserProtectionRuleStore(homeURL: temp.url).load(.protect)
+        #expect(throws: (any Error).self) {
+            try document.replaceEntries([.init(pattern: "~/a\(separator)~/b")])
+        }
+    }
+
+    @Test func settingsSaveKeepsRulesAppendedByAnotherWriter() throws {
+        let temp = try TempTestDirectory(prefix: "MacSweepRuleMergeTests")
+        let file = temp.url.appending(path: UserProtectionRules.protectFilename)
+        try "# Mine\n~/a\n".write(to: file, atomically: true, encoding: .utf8)
+        let store = UserProtectionRuleStore(homeURL: temp.url)
+        let loaded = try store.load(.protect)
+        try store.update(.protect) { try $0.replaceEntries($0.entries + [.init(pattern: "~/agent")]) }
+
+        var entries = loaded.entries
+        entries[0].pattern = "~/edited"
+        let saved = try store.save(entries, editedFrom: loaded)
+        #expect(saved.entries.map(\.pattern) == ["~/edited", "~/agent"])
+        #expect(try store.load(.protect).entries.map(\.pattern) == ["~/edited", "~/agent"])
+        #expect(try String(contentsOf: file, encoding: .utf8).hasPrefix("# Mine\n"))
+    }
+
+    @Test(arguments: ["~/other\n", "", "~/a\n# Added note\n"])
+    func settingsSaveRefusesAFileChangedInAnyOtherWay(changed: String) throws {
+        let temp = try TempTestDirectory(prefix: "MacSweepRuleConflictTests")
+        let file = temp.url.appending(path: UserProtectionRules.protectFilename)
+        try "~/a\n".write(to: file, atomically: true, encoding: .utf8)
+        let store = UserProtectionRuleStore(homeURL: temp.url)
+        let loaded = try store.load(.protect)
+        try changed.write(to: file, atomically: true, encoding: .utf8)
+        #expect(throws: UserProtectionRuleFileError.self) {
+            _ = try store.save([.init(pattern: "~/b")], editedFrom: loaded)
+        }
+        #expect(try String(contentsOf: file, encoding: .utf8) == changed)
+    }
+
+    @Test func concurrentWritersLoseNoRules() throws {
+        let temp = try TempTestDirectory(prefix: "MacSweepRuleConcurrencyTests")
+        let home = temp.url
+        let file = home.appending(path: UserProtectionRules.protectFilename)
+        try "~/first\n".write(to: file, atomically: true, encoding: .utf8)
+        let writers = DispatchGroup()
+        for index in 0..<4 {
+            writers.enter()
+            Thread.detachNewThread {
+                defer { writers.leave() }
+                let store = UserProtectionRuleStore(
+                    homeURL: home,
+                    fileManager: .default,
+                    readContents: {
+                        let contents = try String(contentsOf: $0, encoding: .utf8)
+                        // Holds the read long enough that unlocked writers would overlap.
+                        Thread.sleep(forTimeInterval: 0.1)
+                        return contents
+                    },
+                    writeContents: { try $0.write(to: $1, atomically: true, encoding: .utf8) }
+                )
+                _ = try? store.update(.protect) {
+                    try $0.replaceEntries($0.entries + [.init(pattern: "~/item-\(index)")])
+                }
+            }
+        }
+        writers.wait()
+        let patterns = try UserProtectionRuleStore(homeURL: home).load(.protect).entries.map(\.pattern)
+        #expect(Set(patterns) == Set(["~/first"] + (0..<4).map { "~/item-\($0)" }))
+    }
 }

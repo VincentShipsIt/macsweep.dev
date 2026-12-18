@@ -179,6 +179,29 @@ struct AppStateTests {
         #expect(state.pathsRemovedDuringAudit.isEmpty)
     }
 
+    @Test func folderProtectedDuringAnAuditAlsoDropsItsContents() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-folder-race")
+        let paths = ["keep", "keep/models", "other"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let running = try #require(state.auditSnapshot)
+        state.isAuditing = true
+        #expect(state.protectAuditCandidate(running.candidates[0]))
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[2]])
+        state.publishAudit(running)
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[2]])
+    }
+
+    @Test func auditRespectsRulesAnotherProcessAdded() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-external-rule")
+        let paths = ["keep", "other"].map { temp.url.appending(path: $0).path }
+        let state = try auditState(home: temp.url, paths: paths)
+        let running = try #require(state.auditSnapshot)
+        // The MCP server or the CLI protects the path; this process never hears about it.
+        _ = try state.passiveAuditService.protectPathForever(paths[0])
+        state.publishAudit(running)
+        #expect(state.auditSnapshot?.candidates.map(\.path) == [paths[1]])
+    }
+
     @Test func staleCacheDoesNotRestoreEarlierRemovals() throws {
         let temp = try TempTestDirectory(prefix: "macsweep-stale-cache")
         let paths = ["a", "b", "c"].map { temp.url.appending(path: $0).path }

@@ -194,6 +194,19 @@ struct PassiveAuditTests {
         #expect(output.warnings.contains { $0.contains("ran out of time") && $0.contains("Caches") })
     }
 
+    @Test func reconnaissanceReportsWhatItCouldNotRead() async throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-recon-unreadable")
+        let locked = tempDir.url.appending(path: "Library/Caches/Big/locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+
+        let output = await AutonomousDiskAuditor(homeDirectory: tempDir.url)
+            .audit(knownPaths: [], includeAgent: false)
+        #expect(output.warnings.contains { $0.contains("could not read everything") && $0.contains("Big") })
+        #expect(!output.warnings.contains { $0.contains("ran out of time") })
+    }
+
     @Test func reconnaissanceReportsTheItemCap() async throws {
         let tempDir = try TempTestDirectory(prefix: "macsweep-recon-cap")
         for index in 0..<81 {
@@ -265,6 +278,109 @@ struct PassiveAuditTests {
         }
         let rules = try String(contentsOf: tempDir.url.appending(path: ".macsweepprotect"), encoding: .utf8)
         #expect(rules.contains("~/keep"))
+    }
+
+    private func service(in temp: borrowing TempTestDirectory) -> PassiveAuditService {
+        PassiveAuditService(
+            cacheStore: PassiveAuditCacheStore(fileURL: temp.url.appending(path: "audit-cache.json")),
+            homeDirectory: temp.url)
+    }
+
+    @Test func cachedAuditFollowsRulesAddedAfterItWasSaved() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-cached-rules")
+        let service = service(in: temp)
+        let paths = ["keep/models", "other"].map { temp.url.appending(path: $0).path }
+        try service.cacheStore.save(PassiveAuditSnapshot(candidates: paths.map { candidate($0) }))
+        try "~/keep\n".write(
+            to: temp.url.appending(path: ".macsweepprotect"), atomically: true, encoding: .utf8)
+        let served = await service.loadOrAudit(includeAgent: false, maxAge: 3_600)
+        #expect(served.candidates.map(\.path) == [paths[1]])
+    }
+
+    @Test func unreadableRulesAreReportedOnceAndClearWhenFixed() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-rule-warning")
+        let service = service(in: temp)
+        let rules = temp.url.appending(path: ".macsweepprotect")
+        try Data([0xFF, 0xFE, 0x0A]).write(to: rules)
+        let snapshot = PassiveAuditSnapshot(
+            candidates: [candidate(temp.url.appending(path: "a").path)], warnings: ["Other"])
+
+        let once = service.applyingCurrentRules(snapshot)
+        #expect(once.candidates.count == 1)
+        #expect(once.warnings.count == 2)
+        #expect(once.warnings.last?.contains("Protection rules could not be read") == true)
+        #expect(service.applyingCurrentRules(once).warnings == once.warnings)
+
+        try FileManager.default.removeItem(at: rules)
+        #expect(service.applyingCurrentRules(once).warnings == ["Other"])
+    }
+
+    @Test func protectingAgainOverridesALaterException() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-reprotect")
+        let file = temp.url.appending(path: ".macsweepprotect")
+        try "# Mine\n~/keep\n!~/keep\n".write(to: file, atomically: true, encoding: .utf8)
+        let service = service(in: temp)
+        _ = try service.protectPathForever("~/keep")
+
+        let target = temp.url.appending(path: "keep").path
+        let decision = UserProtectionRules.load(homeURL: temp.url).decision(for: target)
+        guard case .protected = decision else {
+            Issue.record("The path is still not protected")
+            return
+        }
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        #expect(contents.hasPrefix("# Mine\n~/keep\n!~/keep\n"))
+        _ = try service.protectPathForever("~/keep")
+        #expect(try String(contentsOf: file, encoding: .utf8) == contents)
+    }
+
+    @Test func protectingAFolderRemovesWhatItContains() throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-protect-folder")
+        let service = service(in: temp)
+        let paths = ["keep", "keep/models/a", "keep-2"].map { temp.url.appending(path: $0).path }
+        let snapshot = PassiveAuditSnapshot(candidates: paths.map { candidate($0) })
+        try service.cacheStore.save(snapshot)
+        #expect(try service.protectPathForever(paths[0])?.candidates.map(\.path) == [paths[2]])
+    }
+
+    private func lastScanStore(_ body: (LastScanStore) async throws -> Void) async throws {
+        let suite = "macsweep-audit-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try await body(LastScanStore(defaults: defaults, legacyDefaults: defaults))
+    }
+
+    @Test func auditThatCannotBeSavedSaysSo() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-save-failure")
+        // A file where the cache folder belongs makes every save fail.
+        let blocker = temp.url.appending(path: "blocked")
+        try Data().write(to: blocker)
+        let service = PassiveAuditService(
+            cacheStore: PassiveAuditCacheStore(fileURL: blocker.appending(path: "audit-cache.json")),
+            homeDirectory: temp.url)
+        try await lastScanStore { lastScan in
+            let saved = service.commit(PassiveAuditSnapshot(candidates: []), lastScanStore: lastScan)
+            #expect(saved.warnings.contains { $0.contains("could not be saved") })
+        }
+    }
+
+    @Test func cancelledAuditKeepsTheSavedOne() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-cancelled-audit")
+        let service = service(in: temp)
+        let path = temp.url.appending(path: "a").path
+        try service.cacheStore.save(PassiveAuditSnapshot(candidates: [candidate(path)]))
+        try await lastScanStore { lastScan in
+            let warnings = await withTaskGroup(of: [String].self) { group in
+                group.cancelAll()
+                group.addTask {
+                    service.commit(PassiveAuditSnapshot(candidates: []), lastScanStore: lastScan).warnings
+                }
+                return await group.next() ?? []
+            }
+            #expect(warnings.contains { $0.contains("cancelled") })
+            #expect(service.cacheStore.load()?.candidates.map(\.path) == [path])
+            #expect(lastScan.lastScan == nil)
+        }
     }
 
     @Test func cleanupItemsKeepTheirModuleName() throws {

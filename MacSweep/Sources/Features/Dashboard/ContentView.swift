@@ -730,9 +730,7 @@ struct SafetySettingsView: View {
 
     private func saveSelectedRuleFile() {
         do {
-            var document = selectedDocument
-            try document.replaceEntries(selectedEntries.wrappedValue)
-            try ruleStore.save(document)
+            let document = try ruleStore.save(selectedEntries.wrappedValue, editedFrom: selectedDocument)
 
             switch selectedRuleKind {
             case .ignore:

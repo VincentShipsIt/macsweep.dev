@@ -88,13 +88,15 @@ enum ScanFileSystem {
 
     static func enumerator(
         at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
-        options: FileManager.DirectoryEnumerationOptions = []
+        options: FileManager.DirectoryEnumerationOptions = [],
+        onError: ((any Error) -> Void)? = nil
     ) -> FileManager.DirectoryEnumerator? {
         guard exists(atPath: url.path) else { return nil }
         guard (try? contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) != nil else { return nil }
         let collector = ScanDiagnostics.current
         return FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: options) { path, error in
             collector?.record(error, at: path)
+            onError?(error)
             return true
         }
     }

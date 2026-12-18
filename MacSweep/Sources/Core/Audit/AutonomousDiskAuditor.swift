@@ -300,6 +300,7 @@ struct AutonomousDiskAuditor: Sendable {
         var measured: [MeasuredDirectory] = []
         var warnings: [String] = []
         var unfinished: [String] = []
+        var unreadable: [String] = []
         let deadline = ProcessInfo.processInfo.systemUptime + reconnaissanceBudget
 
         for root in searchRoots {
@@ -346,8 +347,12 @@ struct AutonomousDiskAuditor: Sendable {
                 else { continue }
                 guard measurement.isComplete else {
                     // A partial size is a lower bound, so it is reported and never offered as a candidate.
-                    unfinished.append(
-                        "\(child.lastPathComponent) (at least \(measurement.bytes.formattedFileSize))")
+                    let entry = "\(child.lastPathComponent) (at least \(measurement.bytes.formattedFileSize))"
+                    if ProcessInfo.processInfo.systemUptime >= deadline {
+                        unfinished.append(entry)
+                    } else {
+                        unreadable.append(entry)
+                    }
                     continue
                 }
                 let size = measurement.bytes
@@ -369,6 +374,10 @@ struct AutonomousDiskAuditor: Sendable {
         if !unfinished.isEmpty {
             warnings.append(
                 "Reconnaissance ran out of time before finishing: \(unfinished.joined(separator: ", ")).")
+        }
+        if !unreadable.isEmpty {
+            warnings.append(
+                "Reconnaissance could not read everything in: \(unreadable.joined(separator: ", ")).")
         }
 
         let top = measured.sorted { $0.sizeBytes > $1.sizeBytes }.prefix(30)

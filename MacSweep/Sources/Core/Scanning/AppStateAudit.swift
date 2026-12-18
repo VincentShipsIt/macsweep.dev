@@ -20,9 +20,8 @@ extension AppState {
         maxAge: TimeInterval = 6 * 3600,
         includeAgent: Bool = false
     ) async {
-        if auditSnapshot == nil {
-            auditSnapshot = passiveAuditService.cacheStore.load()
-        }
+        auditSnapshot = auditSnapshot.map(passiveAuditService.applyingCurrentRules)
+            ?? passiveAuditService.cachedSnapshot()
         if let snapshot = auditSnapshot, !snapshot.isStale(maxAge: maxAge) {
             return
         }
@@ -41,7 +40,12 @@ extension AppState {
             auditStatusMessage = nil
         }
 
-        publishAudit(await passiveAuditService.runAudit(includeAgent: includeAgent))
+        let snapshot = await passiveAuditService.runAudit(includeAgent: includeAgent)
+        guard !Task.isCancelled else {
+            pathsRemovedDuringAudit = []
+            return
+        }
+        publishAudit(snapshot)
         await refreshDiskUsage()
     }
 
@@ -49,7 +53,7 @@ extension AppState {
     func publishAudit(_ snapshot: PassiveAuditSnapshot) {
         let removed = pathsRemovedDuringAudit
         pathsRemovedDuringAudit = []
-        auditSnapshot = snapshot.removing(paths: removed)
+        auditSnapshot = passiveAuditService.applyingCurrentRules(snapshot.removing(paths: removed))
         guard !removed.isEmpty else { return }
         do {
             try passiveAuditService.cacheStore.removePaths(removed)
@@ -61,7 +65,7 @@ extension AppState {
     private func dropFromAudit(_ paths: Set<String>) {
         if isAuditing { pathsRemovedDuringAudit.formUnion(paths) }
         // Memory first: after a failed cache write the file still lists paths already removed here.
-        auditSnapshot = (auditSnapshot ?? passiveAuditService.cacheStore.load())?.removing(paths: paths)
+        auditSnapshot = (auditSnapshot ?? passiveAuditService.cachedSnapshot())?.removing(paths: paths)
     }
 
     /// Cleans reviewed `AuditCandidate`s via `ScanEngine` (live `SafetyChecker`

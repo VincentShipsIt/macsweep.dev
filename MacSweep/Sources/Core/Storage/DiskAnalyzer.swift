@@ -43,8 +43,16 @@ actor DiskAnalyzer {
         let keys: Set<URLResourceKey> = [
             .totalFileAllocatedSizeKey, .fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey
         ]
-        guard let entries = ScanFileSystem.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else {
-            return (0, true)
+        var isComplete = true
+        // Caches lose files while they are measured. Only contents that still exist count as unread.
+        func noteFailure(_ error: any Error) {
+            let code = (error as? CocoaError)?.code
+            if code != .fileNoSuchFile && code != .fileReadNoSuchFile { isComplete = false }
+        }
+        guard let entries = ScanFileSystem.enumerator(
+            at: url, includingPropertiesForKeys: Array(keys), onError: noteFailure
+        ) else {
+            return (0, false)
         }
         var total: Int64 = 0
         var inspected = 0
@@ -54,12 +62,14 @@ actor DiskAnalyzer {
                 try Task.checkCancellation()
                 if ProcessInfo.processInfo.systemUptime >= deadline { return (total, false) }
             }
-            guard let values = try? path.scanResourceValues(forKeys: keys), values.isSymbolicLink != true else {
-                continue
+            do {
+                let values = try path.scanResourceValues(forKeys: keys)
+                if values.isSymbolicLink != true, values.isDirectory == false { total += values.diskSize }
+            } catch {
+                noteFailure(error)
             }
-            if values.isDirectory == false { total += values.diskSize }
         }
-        return (total, true)
+        return (total, isComplete)
     }
 
     static func buildDiskTree(at url: URL, maxDepth: Int = 3) async throws -> DiskNode {

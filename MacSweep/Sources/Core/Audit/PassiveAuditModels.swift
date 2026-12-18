@@ -229,16 +229,21 @@ public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
         now.timeIntervalSince(generatedAt) > maxAge
     }
 
-    /// Returns a copy with candidates matching any of `paths` removed (used after
+    /// Returns a copy without the candidates at or below any of `paths` (used after
     /// cleanup or "Protect Forever" so the cached queue reflects changes immediately).
     public func removing(paths: Set<String>) -> PassiveAuditSnapshot {
         guard !paths.isEmpty else { return self }
         let normalized = Set(paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
         let remaining = candidates.filter { candidate in
             guard let path = candidate.path else { return true }
-            return !normalized.contains(URL(fileURLWithPath: path).standardizedFileURL.path)
+            let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+            return !normalized.contains { standardized == $0 || standardized.hasPrefix($0 + "/") }
         }
-        return PassiveAuditSnapshot(
+        return replacing(candidates: remaining, warnings: warnings)
+    }
+
+    func replacing(candidates: [AuditCandidate], warnings: [String]) -> PassiveAuditSnapshot {
+        PassiveAuditSnapshot(
             schemaVersion: schemaVersion,
             generatedAt: generatedAt,
             machineName: machineName,
@@ -246,7 +251,7 @@ public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
             diskFreeBytes: diskFreeBytes,
             agentProvider: agentProvider,
             agentSummary: agentSummary,
-            candidates: remaining,
+            candidates: candidates,
             warnings: warnings,
             durationSeconds: durationSeconds
         )

@@ -57,12 +57,31 @@ public struct PassiveAuditService: Sendable {
         maxAge: TimeInterval = 6 * 3600
     ) async -> PassiveAuditSnapshot {
         if !forceRefresh,
-           let cached = cacheStore.load(),
+           let cached = cachedSnapshot(),
            Self.canServe(cached, includeAgent: includeAgent, maxAge: maxAge) {
             return cached
         }
         return await runAudit(includeAgent: includeAgent)
     }
+
+    /// The persisted snapshot as the user's current rules allow it to be shown.
+    func cachedSnapshot() -> PassiveAuditSnapshot? {
+        cacheStore.load().map(applyingCurrentRules)
+    }
+
+    /// Drops findings the rule files now cover, and warns when those files cannot be read.
+    /// Every snapshot goes through this before it is shown, because rules can change after an audit.
+    func applyingCurrentRules(_ snapshot: PassiveAuditSnapshot) -> PassiveAuditSnapshot {
+        let rules = UserProtectionRules.load(homeURL: homeDirectory)
+        var warnings = snapshot.warnings.filter { !$0.hasPrefix(Self.unreadableRulesWarning) }
+        if let reason = rules.loadFailureReason {
+            warnings.append("\(Self.unreadableRulesWarning) \(reason)")
+        }
+        return snapshot.replacing(
+            candidates: Self.excludingUserRuled(snapshot.candidates, rules: rules), warnings: warnings)
+    }
+
+    private static let unreadableRulesWarning = "Protection rules could not be read, so protected paths may be listed:"
 
     static func canServe(
         _ cached: PassiveAuditSnapshot, includeAgent: Bool, maxAge: TimeInterval
@@ -231,33 +250,48 @@ public struct PassiveAuditService: Sendable {
             durationSeconds: duration
         )
 
+        return commit(snapshot)
+    }
+
+    /// Persists a finished audit. A cancelled audit is incomplete, so it never replaces the saved one.
+    func commit(
+        _ audited: PassiveAuditSnapshot, lastScanStore: LastScanStore = .shared
+    ) -> PassiveAuditSnapshot {
+        let snapshot = applyingCurrentRules(audited)
+        guard !Task.isCancelled else {
+            return snapshot.replacing(
+                candidates: snapshot.candidates,
+                warnings: snapshot.warnings + ["The audit was cancelled, so these results are incomplete."])
+        }
+        var warnings = snapshot.warnings
         do {
             try cacheStore.save(snapshot)
         } catch {
             Log.scanError("Failed to save passive audit cache: \(error.localizedDescription)")
+            warnings.append("The audit could not be saved: \(error.localizedDescription)")
         }
-        LastScanStore.shared.lastScan = ScanSummary(
+        lastScanStore.lastScan = ScanSummary(
             date: snapshot.generatedAt,
             bytesFound: snapshot.totalReclaimableBytes,
             itemCount: snapshot.readyCandidates.count + snapshot.reviewCandidates.count
         )
-
-        return snapshot
+        return snapshot.replacing(candidates: snapshot.candidates, warnings: warnings)
     }
 
     /// Adds a path to `~/.macsweepprotect` atomically and removes it from the
     /// cached audit queue so the user is never asked about it again.
     public func protectPathForever(_ path: String) throws -> PassiveAuditSnapshot? {
         let store = UserProtectionRuleStore(homeURL: homeDirectory)
-        // A missing file loads as empty. An unreadable one must throw: rewriting it would drop its rules.
-        var document = try store.load(.protect)
-        var entries = document.entries
         let resolvedPath = Self.expandingHome(path, home: homeDirectory)
         let pattern = Self.normalizedRulePattern(for: resolvedPath, home: homeDirectory)
-        if !entries.contains(where: { !$0.isException && $0.pattern == pattern }) {
-            entries.append(UserProtectionRuleDocument.Entry(pattern: pattern, isException: false))
-            try document.replaceEntries(entries)
-            try store.save(document)
+        // A missing file loads as empty. An unreadable one must throw: rewriting it would drop its rules.
+        try store.update(.protect) { document in
+            let rules = UserProtectionRules(
+                ignoreContents: "", protectContents: document.renderedContents, homeURL: homeDirectory)
+            // The last matching rule wins, so a rule cancelled by a later exception is added again after it.
+            if document.entries.contains(where: { !$0.isException && $0.pattern == pattern }),
+               case .protected = rules.decision(for: resolvedPath) { return }
+            try document.replaceEntries(document.entries + [.init(pattern: pattern)])
         }
         do {
             return try cacheStore.removePaths([resolvedPath])
