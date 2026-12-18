@@ -74,6 +74,28 @@ final class DuplicateFinderModuleTests {
         #expect(throws: Never.self) { try module.streamingFullHash(url, size: 2_097_152) }
     }
 
+    @Test func grownFileIsRejectedWithoutReadingAllOfIt() throws {
+        let url = try write(Data(count: 8_388_608), "grown.bin")
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let module = DuplicateFinderModule()
+        #expect(throws: (any Error).self) { try module.streamingFullHash(handle, size: 16_384) }
+        #expect(try handle.offset() <= 1_048_576)
+    }
+
+    @Test func cancelledHashStopsEarly() async throws {
+        let url = try write(Data(count: 8_388_608), "cancelled.bin")
+        let offset = try await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let module = DuplicateFinderModule()
+            #expect(throws: CancellationError.self) { try module.streamingFullHash(handle, size: 8_388_608) }
+            return try handle.offset()
+        }.value
+        #expect(offset <= 1_048_576)
+    }
+
     @Test func cloudOnlyCopiesAreNeverReported() async throws {
         for name in ["local-a.bin", "local-b.bin", "cloud.bin"] {
             try write(Data(count: 1_572_864), name)
