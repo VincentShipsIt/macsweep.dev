@@ -103,6 +103,14 @@ enum ScanFileSystem {
 }
 
 extension URL {
+    /// True for a placeholder whose content lives only in iCloud Drive or another file
+    /// provider. Reading one downloads it, or fails with EDEADLK where downloads are off.
+    var isDatalessFile: Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return false }
+        return info.st_flags & UInt32(SF_DATALESS) != 0
+    }
+
     func scanResourceValues(forKeys keys: Set<URLResourceKey>) throws -> URLResourceValues {
         do { return try resourceValues(forKeys: keys) }
         catch {

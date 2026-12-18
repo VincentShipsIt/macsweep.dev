@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed AI Analysis failing on signed-in Claude CLI (`#325`) by wrapping the
   `--json-schema` payload in an object root (`{"findings": [...]}`) while
   preserving backward-compatible parsing.
+- Fixed duplicate scans aborting the whole app or CLI when a file could not be
+  read partway (`#327`). Cloud-only files (iCloud Drive and other providers) are
+  now skipped before they are opened, so a scan never downloads them, and files
+  that change size during a scan are no longer compared.
 
 ## [1.2.0] - 2026-10-25
 

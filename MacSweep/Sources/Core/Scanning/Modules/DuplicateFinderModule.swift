@@ -14,6 +14,7 @@ struct DuplicateFinderModule: ScanModule {
 
     var minSize: Int64 = 1024  // Skip files < 1KB
     var maxSize: Int64 = 5_368_709_120  // Skip files > 5GB
+    var isCloudOnly: @Sendable (URL) -> Bool = { $0.isDatalessFile }
 
     func scan() async throws -> [CleanupItem] {
         (try await scanReviewGroups()).flatMap(\.suggestedCleanupItems)
@@ -146,6 +147,8 @@ struct DuplicateFinderModule: ScanModule {
         var quickGroups: [String: [URL]] = [:]
         for url in urls {
             if Task.isCancelled { return [] }
+            // Reading a cloud-only file downloads it, and it holds no local space to reclaim.
+            if isCloudOnly(url) { continue }
             if let hash = await computeHash(for: url, size: size) {
                 quickGroups[hash, default: []].append(url)
             }
@@ -165,7 +168,7 @@ struct DuplicateFinderModule: ScanModule {
             } else {
                 for url in candidates {
                     if Task.isCancelled { return [] }
-                    guard let full = try? streamingFullHash(url) else { continue }
+                    guard let full = try? streamingFullHash(url, size: size) else { continue }
                     hashGroups["\(quickHash):\(full)", default: []].append(url)
                 }
             }
@@ -207,7 +210,7 @@ struct DuplicateFinderModule: ScanModule {
 
         do {
             if size < 1_048_576 {
-                return try fullHash(url)
+                return try fullHash(url, size: size)
             } else {
                 return try partialHash(url, size: size)
             }
@@ -216,51 +219,52 @@ struct DuplicateFinderModule: ScanModule {
         }
     }
 
-    private func fullHash(_ url: URL) throws -> String {
+    private func fullHash(_ url: URL, size: Int64) throws -> String {
         let data = try Data(contentsOf: url)
+        guard data.count == size else { throw CocoaError(.fileReadUnknown) }
         let hash = SHA256.hash(data: data)
         return hash.map { String(format: "%02x", $0) }.joined()
     }
 
     /// Full-content SHA-256 read in chunks, so confirming a large-file duplicate
-    /// never loads the whole file (up to 5GB) into memory at once.
-    private func streamingFullHash(_ url: URL) throws -> String {
+    /// never loads the whole file (up to 5GB) into memory at once. Throws when the
+    /// file no longer has the size it was grouped by.
+    func streamingFullHash(_ url: URL, size: Int64) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try streamingFullHash(handle, size: size)
+    }
 
+    func streamingFullHash(_ handle: FileHandle, size: Int64) throws -> String {
         var hasher = SHA256()
-        while true {
-            let chunk = handle.readData(ofLength: 1_048_576)  // 1MB
-            if chunk.isEmpty { break }
+        var total: Int64 = 0
+        // `read(upToCount:)`, never `readData(ofLength:)`: the latter reports read
+        // errors as an Objective-C exception, which Swift cannot catch.
+        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
             hasher.update(data: chunk)
+            total += Int64(chunk.count)
         }
+        guard total == size else { throw CocoaError(.fileReadUnknown) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func partialHash(_ url: URL, size: Int64) throws -> String {
+    func partialHash(_ url: URL, size: Int64) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try partialHash(handle, size: size)
+    }
 
+    func partialHash(_ handle: FileHandle, size: Int64) throws -> String {
         var hasher = SHA256()
-
-        // First 4KB
-        let first = handle.readData(ofLength: 4096)
-        hasher.update(data: first)
-
-        // Middle 4KB
-        let middleOffset = UInt64(size / 2)
-        try handle.seek(toOffset: middleOffset)
-        let middle = handle.readData(ofLength: 4096)
-        hasher.update(data: middle)
-
-        // Last 4KB
-        let lastOffset = max(0, UInt64(size) - 4096)
-        try handle.seek(toOffset: lastOffset)
-        let last = handle.readData(ofLength: 4096)
-        hasher.update(data: last)
-
-        let hash = hasher.finalize()
-        return hash.map { String(format: "%02x", $0) }.joined()
+        // First, middle and last 4KB
+        for offset in [0, size / 2, max(0, size - 4096)] {
+            try handle.seek(toOffset: UInt64(offset))
+            guard let sample = try handle.read(upToCount: 4096), !sample.isEmpty else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            hasher.update(data: sample)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
