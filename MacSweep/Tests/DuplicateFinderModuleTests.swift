@@ -109,6 +109,32 @@ final class DuplicateFinderModuleTests {
         #expect(Set(groups.flatMap(\.items).map(\.path.lastPathComponent)) == ["local-a.bin", "local-b.bin"])
     }
 
+    // MARK: - Rejected folders
+
+    @Test func foldersTheSafetyCheckRejectsAreNotWalked() async throws {
+        try write(Data(count: 16_384), "a.bin")
+        try write(Data(count: 16_384), "b.bin")
+        // Reading this folder fails, so a walk that enters its parent records an issue.
+        let rejected = tempDir.appending(path: "rejected")
+        let unreadable = rejected.appending(path: "unreadable")
+        try FileManager.default.createDirectory(at: unreadable, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unreadable.path) }
+
+        var module = DuplicateFinderModule()
+        module.searchPaths = [tempDir]
+        module.userRules = UserProtectionRules(
+            ignoreContents: rejected.path,
+            protectContents: "",
+            homeURL: tempDir
+        )
+
+        let scanner = module
+        let items = try await ScanDiagnostics.collect { try await scanner.scan() }
+
+        #expect(items.count == 1)
+    }
+
     // MARK: - Parallel dispatch across size-groups
 
     @Test func scanFindsEveryDuplicateGroupWhenHashedConcurrently() async throws {

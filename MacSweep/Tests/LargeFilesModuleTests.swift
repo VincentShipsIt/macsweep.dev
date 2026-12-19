@@ -210,4 +210,23 @@ final class LargeFilesModuleTests {
 
         #expect(items.isEmpty)
     }
+
+    @Test func foldersThatCannotBeSurfacedAreNotWalkedForTheirSize() async throws {
+        try write(bigBytes, to: "visible/data.bin")
+        // Reading this folder fails, so a walk that enters its parent records an issue.
+        let unreadable = try makeDir("rejected/unreadable")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unreadable.path) }
+        var module = module(.both)
+        module.userRules = UserProtectionRules(
+            ignoreContents: root.appending(path: "rejected").path,
+            protectContents: "",
+            homeURL: root
+        )
+
+        let scanner = module
+        let items = try await ScanDiagnostics.collect { try await scanner.scan() }
+
+        #expect(names(items) == ["visible"])
+    }
 }

@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that change size during a scan are no longer compared.
 - Fixed duplicate dry runs that could run for hours or never finish on large
   libraries.
+- Fixed duplicate scans offering package files, such as those in `node_modules`,
+  from folders MacSweep otherwise leaves alone. Duplicate and large-file scans no
+  longer walk those folders, so both finish much sooner.
 - Fixed package caches, CLI logs, editor caches, Xcode data and other developer
   storage being held back as in use when nothing was using them. macOS watching
   your home folder, an app updater running, or one app MacSweep can't inspect no

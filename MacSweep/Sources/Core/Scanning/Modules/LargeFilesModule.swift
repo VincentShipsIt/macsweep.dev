@@ -263,7 +263,14 @@ struct LargeFilesModule: ScanModule {
             }
             // Match directorySize: skip symlinks, count only files.
             if values.isSymbolicLink == true { return true }
-            guard values.isDirectory == false else { return true }
+            if values.isDirectory == true {
+                // The result pass never enters a top-level folder the safety check
+                // rejects, so nothing would read the totals from inside it.
+                if !relativePath.contains("/"), !checker.validateForScan(fileURL, moduleID: id).isSafe {
+                    enumerator.skipDescendants()
+                }
+                return true
+            }
             guard checker.validateForScan(fileURL, moduleID: id).isSafe else { return true }
 
             let bytes = values.diskSize
