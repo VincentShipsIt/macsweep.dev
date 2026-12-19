@@ -42,11 +42,19 @@ struct PackageManagerModule: ScanModule {
         ("Library/Caches/deno", "Deno Cache")
     ]
 
-    static func overlapsCache(_ path: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+    /// Built once: every cleanup safety check compares against these roots, and a
+    /// large duplicate scan checks hundreds of thousands of paths.
+    private static let cacheRoots: [String] = {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return cacheTargets.map {
+            SafetyChecker.caseNormalized(home.appendingPathComponent($0.path).standardizedFileURL.path)
+        }
+    }()
+
+    static func overlapsCache(_ path: URL) -> Bool {
         let candidate = SafetyChecker.caseNormalized(path.standardizedFileURL.path)
-        return cacheTargets.contains {
-            let root = SafetyChecker.caseNormalized(home.appendingPathComponent($0.path).standardizedFileURL.path)
-            return candidate == root || candidate.hasPrefix(root + "/") || root.hasPrefix(candidate + "/")
+        return cacheRoots.contains { root in
+            candidate == root || candidate.hasPrefix(root + "/") || root.hasPrefix(candidate + "/")
         }
     }
 

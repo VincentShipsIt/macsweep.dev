@@ -27,9 +27,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Inline Agent Console:** The upgraded **Agent** view reads the latest passive
   audit context, runs targeted read-only inspections inline, and renders
   actionable Move-to-Trash / Protect-Forever cards directly in the conversation.
+- **Agent cleanup with your approval (`#328`):** An agent connected over MCP can
+  save an exact cleanup plan with `macsweep_dry_run`, ask for it with
+  `macsweep_request_cleanup` and read the result with `macsweep_cleanup_status`.
+  MacSweep scans again, skips whatever changed and removes nothing until you
+  approve the request in the app. Plans expire after 24 hours and run once.
+- **Audits while MacSweep is closed (`#328`):** An optional background audit
+  checks about every 6 hours and can include a daily agent pass. Both are off by
+  default, and neither removes anything.
 
 ### Changed
 
+- **`macsweep_dry_run` returns a plan (`#328`):** The response now has a plan ID,
+  the exact items, what was left out and why, and errors for each module. It
+  refuses arguments it doesn't know instead of ignoring them.
 - **Lowered minimum deployment target to macOS 15.0 (Sequoia):** Gated macOS 26
   Liquid Glass APIs in `LiquidGlass.swift` and `posix_spawn_file_actions_addchdir`
   with clean macOS 15 fallbacks while preserving native Liquid Glass on macOS 26+
@@ -48,6 +59,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read partway (`#327`). Cloud-only files (iCloud Drive and other providers) are
   now skipped before they are opened, so a scan never downloads them, and files
   that change size during a scan are no longer compared.
+- Fixed duplicate dry runs that could run for hours or never finish on large
+  libraries.
+- Fixed package caches, CLI logs, editor caches, Xcode data and other developer
+  storage being held back as in use when nothing was using them. macOS watching
+  your home folder, an app updater running, or one app MacSweep can't inspect no
+  longer blocks everything.
+- Fixed CLI log scans and cleanups that could take more than 10 minutes with
+  thousands of logs.
+- Agent passes that use Codex now run without its file and shell tools, so they
+  see only the paths and sizes MacSweep sends. They also ignore your Codex
+  configuration file.
 
 ## [1.2.0] - 2026-10-25
 

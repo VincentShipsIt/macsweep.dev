@@ -24,6 +24,15 @@ struct LiveDeletionByteCounter {
         case directory
         case symbolicLink
 
+        init?(_ type: CleanupItem.ItemType) {
+            switch type {
+            case .file: self = .regularFile
+            case .directory: self = .directory
+            case .symbolicLink: self = .symbolicLink
+            case .action: return nil
+            }
+        }
+
         fileprivate func matches(_ status: stat) -> Bool {
             let type = status.st_mode & S_IFMT
             switch self {
@@ -142,12 +151,14 @@ struct LiveDeletionByteCounter {
     ) throws -> Int64 {
         var state = MeasurementState(bytes: try ByteAccumulator(limit: limit))
 
-        for root in roots.sorted(by: { Self.pathOrder($0.url, $1.url) }) {
-            try measure(
-                root.url.standardizedFileURL,
-                expectedType: root.expectedType,
-                state: &state
-            )
+        // Standardizing a URL reads the disk, so do it once per root instead of
+        // once per comparison.
+        let standardizedRoots = roots
+            .map { (url: $0.url.standardizedFileURL, expectedType: $0.expectedType) }
+            .map { (path: $0.url.path, root: $0) }
+            .sorted { $0.path < $1.path }
+        for (_, root) in standardizedRoots {
+            try measure(root.url, expectedType: root.expectedType, state: &state)
         }
 
         // Revalidate every pathname after the complete aggregate walk. A leaf
@@ -160,6 +171,31 @@ struct LiveDeletionByteCounter {
         }
 
         return state.bytes.total
+    }
+
+    /// Indices of the roots that cannot be measured right now: unreadable,
+    /// missing, or changing while the whole list is walked. Lets a caller leave
+    /// those out and measure the rest, instead of one busy file stopping all.
+    func unmeasurableRoots(in roots: [FilesystemRoot]) -> Set<Int> {
+        var failed: Set<Int> = []
+        var walked: [(index: Int, nodes: [MeasuredNode])] = []
+        for (index, root) in roots.enumerated() {
+            do {
+                var state = MeasurementState(bytes: try ByteAccumulator(limit: .max))
+                try measure(root.url.standardizedFileURL, expectedType: root.expectedType, state: &state)
+                walked.append((index, state.nodes))
+            } catch {
+                failed.insert(index)
+            }
+        }
+        for (index, nodes) in walked {
+            do {
+                for node in nodes { try verifyNode(at: node.url, stillMatches: node.snapshot) }
+            } catch {
+                failed.insert(index)
+            }
+        }
+        return failed
     }
 
     /// Exercises the same checked accumulator used by live traversal without
@@ -201,7 +237,10 @@ struct LiveDeletionByteCounter {
                 at: url,
                 includingPropertiesForKeys: nil,
                 options: []
-            ).sorted(by: Self.pathOrder)
+            )
+            .map { (name: $0.lastPathComponent, url: $0) }
+            .sorted { $0.name < $1.name }
+            .map(\.url)
         } catch {
             try verifyNode(at: url, stillMatches: before)
             throw MeasurementError.cannotEnumerate(url.path)
@@ -257,9 +296,5 @@ struct LiveDeletionByteCounter {
         let (byteCount, overflow) = blocks.multipliedReportingOverflow(by: 512)
         guard !overflow else { throw MeasurementError.arithmeticOverflow }
         return byteCount
-    }
-
-    private static func pathOrder(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.standardizedFileURL.path < rhs.standardizedFileURL.path
     }
 }

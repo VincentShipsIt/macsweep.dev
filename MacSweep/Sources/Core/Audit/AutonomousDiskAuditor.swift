@@ -21,7 +21,6 @@ struct AutonomousDiskAuditor: Sendable {
         let path: String
         let sizeBytes: Int64
         let lastModified: Date?
-        let sampleChildren: [String]
     }
 
     struct AuditOutput: Sendable {
@@ -70,9 +69,9 @@ struct AutonomousDiskAuditor: Sendable {
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         minimumInterestingBytes: Int64 = AutonomousDiskAuditor.defaultMinimumInterestingBytes,
         reconnaissanceBudget: TimeInterval = AutonomousDiskAuditor.defaultReconnaissanceBudget,
-        executableResolver: @escaping DiskAuditorExecutableResolver = { Self.executablePath(for: $0) },
+        executableResolver: @escaping DiskAuditorExecutableResolver = { AgentCLI.path(for: $0) },
         commandRunner: @escaping DiskAuditorCommandRunner = { executable, arguments, timeout in
-            try await ProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout)
+            try await AgentCLI.run(executable: executable, arguments: arguments, timeout: timeout)
         },
         checkerProvider: @escaping @Sendable () -> SafetyChecker = { SafetyChecker() }
     ) {
@@ -358,15 +357,10 @@ struct AutonomousDiskAuditor: Sendable {
                 let size = measurement.bytes
                 guard size >= minimumInterestingBytes else { continue }
 
-                let sample = (try? fm.contentsOfDirectory(atPath: child.path))?
-                    .prefix(6)
-                    .sorted() ?? []
-
                 measured.append(MeasuredDirectory(
                     path: standardized,
                     sizeBytes: size,
-                    lastModified: values.contentModificationDate,
-                    sampleChildren: Array(sample)
+                    lastModified: values.contentModificationDate
                 ))
             }
         }
@@ -392,6 +386,25 @@ struct AutonomousDiskAuditor: Sendable {
         [
             "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
             "--json-schema", auditSchemaString, prompt,
+        ]
+    }
+
+    /// The read-only sandbox still lets Codex open files, so the tools that can
+    /// are off, along with the person's own MCP servers and hooks. A version that
+    /// doesn't know these options refuses to run instead of running with more access.
+    static func codexArguments(prompt: String, schema: URL, output: URL) -> [String] {
+        [
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox", "read-only",
+            "--ignore-user-config",
+            "-c", "features.shell_tool=false",
+            "-c", "features.view_image=false",
+            "-c", "features.apps=false",
+            "--ephemeral",
+            "--output-schema", schema.path,
+            "-o", output.path,
+            prompt,
         ]
     }
 
@@ -427,15 +440,7 @@ struct AutonomousDiskAuditor: Sendable {
                 try Self.auditSchemaString.write(to: schemaURL, atomically: true, encoding: .utf8)
                 let result = try await commandRunner(
                     codex,
-                    [
-                        "exec",
-                        "--skip-git-repo-check",
-                        "--sandbox", "read-only",
-                        "--ephemeral",
-                        "--output-schema", schemaURL.path,
-                        "-o", outputURL.path,
-                        prompt,
-                    ],
+                    Self.codexArguments(prompt: prompt, schema: schemaURL, output: outputURL),
                     Self.providerTimeout
                 )
                 let text = (try? String(contentsOf: outputURL, encoding: .utf8)) ?? result.output
@@ -550,20 +555,18 @@ struct AutonomousDiskAuditor: Sendable {
         return nil
     }
 
+    /// The README promises that only folder paths and sizes leave the Mac, so add nothing else.
     static func makeAuditPrompt(directories: [MeasuredDirectory]) -> String {
-        let formatter = ISO8601DateFormatter()
-        let lines = directories.map { dir -> String in
-            let modified = dir.lastModified.map { formatter.string(from: $0) } ?? "unknown"
-            let children = dir.sampleChildren.isEmpty ? "" : " | sample: \(dir.sampleChildren.joined(separator: ", "))"
-            return "- \(dir.path) | size=\(dir.sizeBytes.formattedFileSize) | modified=\(modified)\(children)"
-        }.joined(separator: "\n")
+        let lines = directories
+            .map { "- \($0.path) | size=\($0.sizeBytes.formattedFileSize)" }
+            .joined(separator: "\n")
 
         return """
         You are MacSweep's read-only passive disk auditor for a developer Mac.
         Review the measured heavy directories below and identify genuine cleanup or review candidates.
 
         Rules:
-        - ONLY reference exact paths present in the list below (or safe cache subdirectories you can see in sample children).
+        - ONLY reference exact paths present in the list below.
         - NEVER flag conversation archives (.claude/projects, .codex/sessions, .codex/archived_sessions, local-agent-mode-sessions), credentials, keychains, SSH keys, mail databases, or user source code.
         - Mark `recommended_tier` as "ready-to-clean" ONLY for strictly regenerable caches (GPU/Code/Shader caches, browser caches, temp build caches).
         - Mark `recommended_tier` as "needs-review" for downloaded models, app data, exports, installers, or anything the user might still want.
@@ -620,16 +623,5 @@ struct AutonomousDiskAuditor: Sendable {
             if component == ".claude", components[index + 1] == "projects" { return true }
         }
         return false
-    }
-
-    private static func executablePath(for command: String) -> String? {
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        for directory in path.split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent(command).path
-            if FileManager.default.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        return nil
     }
 }

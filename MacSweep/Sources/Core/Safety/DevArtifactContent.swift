@@ -7,6 +7,8 @@ enum DevArtifactContent {
         Set(
             DevArtifactPattern.allPatterns
                 .filter { $0.projectType != nil }.flatMap(\.siblingIndicators) + [".git"]))
+    private static let exactIndicators = Set(projectIndicators.filter { !$0.contains("*") })
+    private static let wildcardIndicators = projectIndicators.filter { $0.contains("*") }
     private static let dependencyNames = ["node_modules", ".venv", "venv", "vendor", ".build", "target"]
 
     static func projectRoot(
@@ -30,12 +32,12 @@ enum DevArtifactContent {
             }
             for case let entry as URL in entries {
                 count += 1
-                guard count <= 4096, ProcessInfo.processInfo.systemUptime < deadline else {
+                guard count <= entryLimit, ProcessInfo.processInfo.systemUptime < deadline else {
                     throw DevArtifactSafetyError("Project ownership inspection exceeded its safety limit.")
                 }
-                if projectIndicators.contains(where: {
-                    DevArtifactPattern.indicator($0, matchesFilename: entry.lastPathComponent)
-                }) {
+                let name = entry.lastPathComponent
+                if exactIndicators.contains(name)
+                    || wildcardIndicators.contains(where: { DevArtifactPattern.indicator($0, matchesFilename: name) }) {
                     return current
                 }
             }

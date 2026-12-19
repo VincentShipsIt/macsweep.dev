@@ -23,6 +23,22 @@ struct DevProcessJob: Identifiable, Sendable {
     var isSystemAgent: Bool {
         identity.executable.hasPrefix("/System/") || identity.executable.hasPrefix("/usr/libexec/")
     }
+    /// An open folder above the target doesn't count: system agents keep the home and
+    /// Library folders open to watch them, which would mark everything inside as in use.
+    func hasOpenFile(in target: URL) -> Bool {
+        openFiles.contains { DevArtifactPaths.contains(target, $0) }
+    }
+
+    /// Absolute paths in the arguments that stand for everything inside them. The home folder
+    /// and folders above it don't: updaters and other helpers are passed the home folder just
+    /// to find it, which would mark everything in it as in use.
+    var argumentScopes: [URL] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return argumentPaths.filter { !DevArtifactPaths.contains($0, home) }
+    }
+
+    var argumentPaths: [URL] { arguments.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) } }
+
     var isShell: Bool { ["zsh", "bash", "sh", "fish", "dash"].contains(name) }
 
     var isStoppableDeveloperJob: Bool {
@@ -57,11 +73,10 @@ struct DevProcessSnapshot: Sendable {
             let hasChildren = jobs.contains { $0.parentPID == job.identity.pid }
             let projectUse = (!job.isShell || hasChildren) && DevArtifactPaths.contains(project, job.directory)
             let targetUse =
-                job.openFiles.contains { DevArtifactPaths.overlaps(target, $0) }
+                job.hasOpenFile(in: target)
                 || DevArtifactPaths.contains(target, URL(fileURLWithPath: job.identity.executable))
-                || job.arguments.filter { $0.hasPrefix("/") }.contains {
-                    DevArtifactPaths.overlaps(target, URL(fileURLWithPath: $0))
-                }
+                || job.argumentPaths.contains { DevArtifactPaths.contains(target, $0) }
+                || job.argumentScopes.contains { DevArtifactPaths.contains($0, target) }
             let globalBuildUse =
                 target.lastPathComponent == "DerivedData"
                 && ["Xcode", "xcodebuild", "swift-frontend", "swiftc", "clang", "clang++", "SourceKitService"]
@@ -120,10 +135,27 @@ enum DevProcessActivity {
                 == MemoryLayout.size(ofValue: info), info.pbi_uid == getuid()
         else { return nil }
         var path = [CChar](repeating: 0, count: 4096)
-        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+        errno = 0
+        let executable: String
+        if proc_pidpath(pid, &path, UInt32(path.count)) > 0 {
+            executable = String(cString: path)
+        } else if errno == ENOENT {
+            // An update replaced the executable while it was running. The rest can still be inspected.
+            executable = withUnsafeBytes(of: &info.pbi_name) { "/" + String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        } else {
+            return nil
+        }
         return DevProcessIdentity(
             pid: pid, seconds: info.pbi_start_tvsec, microseconds: info.pbi_start_tvusec,
-            executable: String(cString: path))
+            executable: executable)
+    }
+
+    /// An exited process its parent hasn't collected yet. It holds nothing open.
+    private static func isZombie(_ pid: pid_t) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var size = MemoryLayout.size(ofValue: info)
+        return sysctl(&mib, 4, &info, &size, nil, 0) == 0 && size > 0 && Int32(info.kp_proc.p_stat) == SZOMB
     }
 
     static func capture() -> DevProcessSnapshot {
@@ -164,7 +196,7 @@ enum DevProcessActivity {
         dependencyCache: inout [String: [URL]]
     ) throws -> DevProcessJob? {
         guard let identity = identity(for: pid) else {
-            if Darwin.kill(pid, 0) == 0 { throw DevArtifactSafetyError("Process identity is unavailable.") }
+            if Darwin.kill(pid, 0) == 0, !isZombie(pid) { throw DevArtifactSafetyError("Process identity is unavailable.") }
             return nil
         }
         var bsd = proc_bsdinfo()
@@ -209,14 +241,37 @@ enum DevProcessActivity {
         return job
     }
 
-    private static func dependencyTargets(
+    static func dependencyTargets(
         _ directory: URL, cache: inout [String: [URL]],
         deadline: TimeInterval
     ) throws -> [URL] {
         if let cached = cache[directory.path] { return cached }
-        let targets = try DevArtifactContent.sharedDependencyTargets(from: directory, deadline: deadline)
+        var targets: [URL] = []
+        do {
+            targets = try DevArtifactContent.sharedDependencyTargets(
+                from: nearestExisting(directory), deadline: deadline)
+        } catch let error as CocoaError
+            where error.code == .fileReadNoPermission && isInAppContainer(directory) {
+            // macOS keeps other apps out of a sandboxed app's container, and it isn't a project.
+        }
         cache[directory.path] = targets
         return targets
+    }
+
+    /// A process can outlive its working folder; the project around it may still be there.
+    private static func nearestExisting(_ directory: URL) -> URL {
+        var current = directory
+        var info = stat()
+        while current.path != "/", lstat(current.path, &info) != 0, errno == ENOENT {
+            current = current.deletingLastPathComponent()
+        }
+        return current
+    }
+
+    private static func isInAppContainer(_ directory: URL) -> Bool {
+        let containers = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
+            .appendingPathComponent("Library/Containers")
+        return DevArtifactPaths.contains(containers, directory)
     }
 
     private static func openFiles(for pid: pid_t, remaining: inout Int, deadline: TimeInterval)
@@ -226,18 +281,16 @@ enum DevProcessActivity {
         errno = 0
         let requested = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         if requested > 0 {
-            let capacity = Int(requested) / MemoryLayout<proc_fdinfo>.size + 64
-            guard capacity <= remaining else {
-                return ([], "Open-file inspection exceeded its descriptor limit.")
-            }
-            remaining -= capacity
+            // This is the size of the process's file table, which can be far larger than what it has open.
+            let capacity = min(Int(requested) / MemoryLayout<proc_fdinfo>.size + 64, remaining)
             var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity)
             errno = 0
             let actual = proc_pidinfo(
                 pid, PROC_PIDLISTFDS, 0, &fds, Int32(capacity * MemoryLayout<proc_fdinfo>.size))
             if actual < 0 || actual == 0 && errno != 0 || Int(actual) >= capacity * MemoryLayout<proc_fdinfo>.size {
-                issue = "Open-file inventory changed or was unavailable."
+                issue = "Open-file inventory changed, was unavailable or exceeded its limit."
             } else {
+                remaining -= Int(actual) / MemoryLayout<proc_fdinfo>.size
                 for descriptor in fds.prefix(max(0, Int(actual) / MemoryLayout<proc_fdinfo>.size))
                 where descriptor.proc_fdtype == PROX_FDTYPE_VNODE {
                     if ProcessInfo.processInfo.systemUptime >= deadline {

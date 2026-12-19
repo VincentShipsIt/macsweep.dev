@@ -104,19 +104,27 @@ extension Collection where Element == CleanupItem {
         }
     }
 
+    /// Drops repeated targets and items inside a directory that is also listed.
+    /// Linear in the number of items: a whole-home duplicate scan returns
+    /// hundreds of thousands, so each path looks up its own parents instead of
+    /// being compared with every other path.
     func withoutOverlappingTargets() -> [CleanupItem] {
-        var paths: [(String, Bool)] = []
+        var paths = Set<String>()
+        var directories = Set<String>()
         var actions = Set<CleanupAction>()
-        return sorted {
-            if $0.path.pathComponents.count != $1.path.pathComponents.count {
-                return $0.path.pathComponents.count < $1.path.pathComponents.count
-            }
-            return $0.module < $1.module
-        }.filter { item in
+        let depths: [(item: CleanupItem, depth: Int)] = map { ($0, $0.path.pathComponents.count) }
+        let parentsFirst = depths.sorted { lhs, rhs in
+            if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+            return lhs.item.module < rhs.item.module
+        }
+        return parentsFirst.map { $0.item }.filter { (item: CleanupItem) -> Bool in
             if case .action(let action) = item.target { return actions.insert(action).inserted }
             let path = item.path.standardizedFileURL.path
-            guard !paths.contains(where: { path == $0.0 || ($0.1 && path.hasPrefix($0.0 + "/")) }) else { return false }
-            paths.append((path, item.type == .directory))
+            let isCovered = path.indices.contains { index in
+                path[index] == "/" && directories.contains(String(path[..<index]))
+            }
+            guard !isCovered, paths.insert(path).inserted else { return false }
+            if item.type == .directory { directories.insert(path) }
             return true
         }
     }

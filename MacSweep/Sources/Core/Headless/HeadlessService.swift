@@ -103,6 +103,12 @@ public actor MacSweepHeadlessService {
         )
     }
 
+    func cleanupPreflight(
+        items: [CleanupItem]
+    ) async -> (ready: [CleanupItem], busy: [CleanupItem], blockedReason: String?) {
+        await engine.preflight(items: items)
+    }
+
     private func collectSelection(for request: HeadlessSelectionRequest) async throws -> SelectionSnapshot {
         let modules = try await resolveModules(moduleIDs: request.moduleIDs, smartCare: request.smartCare)
         let executedModuleIDs = modules.map(\.id)

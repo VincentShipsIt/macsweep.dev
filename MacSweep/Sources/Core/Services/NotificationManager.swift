@@ -4,7 +4,11 @@ import UserNotifications
 protocol ScanNotificationCenter: AnyObject {
     var delegate: UNUserNotificationCenterDelegate? { get set }
     func requestAuthorization(options: UNAuthorizationOptions, completion: @escaping (Bool, Error?) -> Void)
-    func add(_ request: UNNotificationRequest)
+    func add(_ request: UNNotificationRequest, completion: ((Error?) -> Void)?)
+}
+
+extension ScanNotificationCenter {
+    func add(_ request: UNNotificationRequest) { add(request, completion: nil) }
 }
 
 final class SystemScanNotificationCenter: ScanNotificationCenter {
@@ -17,7 +21,9 @@ final class SystemScanNotificationCenter: ScanNotificationCenter {
     func requestAuthorization(options: UNAuthorizationOptions, completion: @escaping (Bool, Error?) -> Void) {
         center.requestAuthorization(options: options, completionHandler: completion)
     }
-    func add(_ request: UNNotificationRequest) { center.add(request) }
+    func add(_ request: UNNotificationRequest, completion: ((Error?) -> Void)?) {
+        center.add(request, withCompletionHandler: completion)
+    }
 }
 
 @MainActor
@@ -52,6 +58,32 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             identifier: "weekly-scan-\(now().timeIntervalSince1970)",
             content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
         center.add(request)
+    }
+
+    /// Returns once the system has taken the notification, so a background process can exit safely.
+    /// False when notifications are turned off.
+    func sendBackgroundAuditReady(bytes: Int64) async -> Bool {
+        let content = UNMutableNotificationContent()
+        content.title = "MacSweep Background Audit"
+        content.body = "\(bytes.formattedFileSize) is ready to clean. Nothing is removed until you review it in the Queue."
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "background-audit-\(now().timeIntervalSince1970)", content: content, trigger: nil)
+        return await withCheckedContinuation { continuation in
+            center.add(request) { error in continuation.resume(returning: error == nil) }
+        }
+    }
+
+    /// Leaves out the agent's own words, so a notification never carries text
+    /// MacSweep didn't write.
+    func sendAgentCleanupRequest(_ plan: AgentCleanupPlan) {
+        let content = UNMutableNotificationContent()
+        content.title = "An agent wants to clean up"
+        content.body = "\(plan.items.count) \(plan.items.count == 1 ? "item" : "items"), "
+            + "\(plan.totalBytes.formattedFileSize). Nothing is removed until you review it in the Queue."
+        content.sound = .default
+        center.add(UNNotificationRequest(
+            identifier: "agent-cleanup-\(plan.id.uuidString)", content: content, trigger: nil))
     }
 
     nonisolated func userNotificationCenter(

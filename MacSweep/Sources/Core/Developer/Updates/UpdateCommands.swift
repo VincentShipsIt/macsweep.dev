@@ -8,7 +8,8 @@ enum UpdateCommands {
         let candidates: [String?] =
             search.map(Optional.some) + [
                 HomebrewPaths.toolPath(name), home.appendingPathComponent(".local/bin/" + name).path,
-                home.appendingPathComponent(".npm-global/bin/" + name).path, "/usr/bin/" + name,
+                home.appendingPathComponent(".npm-global/bin/" + name).path,
+                home.appendingPathComponent(".bun/bin/" + name).path, "/usr/bin/" + name,
                 "/opt/local/bin/" + name
             ]
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -29,7 +30,7 @@ enum UpdateCommands {
         return .init(executable: "/usr/bin/env", arguments: environment + [manager] + arguments)
     }
 
-    private static func nativePath(_ manager: String) -> String {
+    static func nativePath(_ manager: String) -> String {
         let environment = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser
         let paths = [

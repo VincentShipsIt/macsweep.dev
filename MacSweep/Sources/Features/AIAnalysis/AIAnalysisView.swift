@@ -262,18 +262,7 @@ struct AIAnalysisView: View {
 
     private func refreshProviderState() {
         hasApiKey = AIKeychainService.shared.loadKey() != nil
-        hasLocalAIProvider = Self.executablePath(for: "claude") != nil || Self.executablePath(for: "codex") != nil
-    }
-
-    private static func executablePath(for command: String) -> String? {
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        for directory in path.split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent(command).path
-            if FileManager.default.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        return nil
+        hasLocalAIProvider = AgentCLI.path(for: "claude") != nil || AgentCLI.path(for: "codex") != nil
     }
 }
 

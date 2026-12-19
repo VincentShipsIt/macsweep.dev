@@ -181,6 +181,17 @@ struct PassiveAuditTests {
         #expect(arguments.last == "PROMPT")
     }
 
+    @Test func codexAuditsCannotReadFiles() {
+        let arguments = AutonomousDiskAuditor.codexArguments(
+            prompt: "PROMPT", schema: URL(filePath: "/tmp/schema"), output: URL(filePath: "/tmp/output"))
+        #expect(arguments.contains("--ignore-user-config"))
+        #expect(arguments.contains("--ephemeral"))
+        for feature in ["shell_tool", "view_image", "apps"] {
+            #expect(arguments.contains("features.\(feature)=false"))
+        }
+        #expect(arguments.last == "PROMPT")
+    }
+
     @Test func exhaustedReconnaissanceReportsWhatItDidNotMeasure() async throws {
         let tempDir = try TempTestDirectory(prefix: "macsweep-recon-budget")
         let cache = tempDir.url.appending(path: "Library/Caches/Big")
@@ -284,6 +295,40 @@ struct PassiveAuditTests {
         PassiveAuditService(
             cacheStore: PassiveAuditCacheStore(fileURL: temp.url.appending(path: "audit-cache.json")),
             homeDirectory: temp.url)
+    }
+
+    @Test func filesCleanedDuringAnAuditStayOutOfIt() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-audit-race")
+        var service = service(in: temp)
+        let history = CleanupHistoryStore(inMemory: true)
+        service.cleanupHistory = history
+        func item(_ name: String) -> CleanupItem {
+            CleanupItem(
+                id: UUID(), path: temp.url.appending(path: name), size: 1, type: .file, module: "m", moduleName: "M")
+        }
+        let cleaned = CleanupResult(itemsProcessed: 1, bytesFreed: 1)
+        history.record(items: [item("back-again")], result: cleaned)
+        let start = Date()
+        history.record(items: [item("cleaned")], result: CleanupResult(itemsProcessed: 1, bytesFreed: 1))
+        history.recordFailure(items: [item("failed")], error: CocoaError(.fileNoSuchFile))
+
+        let names = ["cleaned", "failed", "back-again"]
+        let snapshot = PassiveAuditSnapshot(candidates: names.map { candidate(temp.url.appending(path: $0).path) })
+        let kept: [String?] = names.dropFirst().map { temp.url.appending(path: $0).path }
+        try await lastScanStore { lastScan in
+            let saved = service.commit(snapshot, startedAt: start, lastScanStore: lastScan)
+            #expect(saved.candidates.map(\.path) == kept)
+            #expect(service.cacheStore.load()?.candidates.map(\.path) == kept)
+        }
+    }
+
+    @Test func agentPromptHoldsOnlyPathsAndSizes() {
+        let prompt = AutonomousDiskAuditor.makeAuditPrompt(directories: [
+            .init(path: "/Users/me/Library/Caches/Big", sizeBytes: 2_048, lastModified: Date(timeIntervalSince1970: 0))
+        ])
+        let line = prompt.split(separator: "\n").last.map(String.init)
+        #expect(line == "- /Users/me/Library/Caches/Big | size=\(Int64(2_048).formattedFileSize)")
+        #expect(!prompt.contains("sample") && !prompt.contains("1970"))
     }
 
     @Test func cachedAuditFollowsRulesAddedAfterItWasSaved() async throws {

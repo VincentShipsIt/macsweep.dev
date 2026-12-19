@@ -106,25 +106,7 @@ enum ManagedCleanupEvidence {
     }
 
     static func blockers(_ snapshot: DevProcessSnapshot, path: URL, manager: String? = nil) -> [DevProcessJob] {
-        // A manager may not hold the cache open between operations; retain its cache for the entire job.
-        snapshot.jobs.filter { job in
-            let managerJob =
-                manager.map { manager in
-                    job.name == manager || (manager == "uv" && job.name == "uvx")
-                        || job.arguments.dropFirst().contains { URL(fileURLWithPath: $0).lastPathComponent == manager }
-                        || (manager == "gradle" && job.name == "java"
-                            && job.arguments.contains { $0.contains("org.gradle") })
-                        || (manager == "mvn" && job.name == "java"
-                            && job.arguments.contains { $0.contains("org.codehaus.plexus") || $0.contains("maven") })
-                } ?? false
-            return managerJob || DevArtifactPaths.contains(path, job.directory)
-                || job.openFiles.contains { DevArtifactPaths.overlaps(path, $0) }
-                || job.sharedDependencies.contains { DevArtifactPaths.overlaps(path, $0) }
-                || DevArtifactPaths.contains(path, URL(fileURLWithPath: job.identity.executable))
-                || job.arguments.filter { $0.hasPrefix("/") }.contains {
-                    DevArtifactPaths.overlaps(path, URL(fileURLWithPath: $0))
-                }
-        }
+        ProcessUsage(snapshot).blockers(path: path, manager: manager)
     }
 
     static func activityReason(_ snapshot: DevProcessSnapshot, blockers: [DevProcessJob]) -> String? {
@@ -143,5 +125,74 @@ enum ManagedCleanupEvidence {
         guard try identity(path) == receipt.identity, try nodes(path, module: module) == receipt.nodes else {
             throw DevArtifactSafetyError("Content, ownership or identity changed since preview. Rescan first.")
         }
+    }
+}
+
+/// Finds the processes using a path. Build it once per snapshot: there can be tens of
+/// thousands of open files, so checking each of them for every target takes minutes.
+struct ProcessUsage: Sendable {
+    private let jobs: [DevProcessJob]
+    /// Paths that block a target when they are the target or inside it, sorted by path.
+    private let inside: [(path: String, job: Int)]
+    /// Paths that also block every target inside them.
+    private let around: [String: Set<Int>]
+
+    init(_ snapshot: DevProcessSnapshot) {
+        jobs = snapshot.jobs
+        var inside: [(path: String, job: Int)] = []
+        var around: [String: Set<Int>] = [:]
+        for (index, job) in snapshot.jobs.enumerated() {
+            for url in job.sharedDependencies + job.argumentScopes { around[url.standardizedFileURL.path, default: []].insert(index) }
+            let used =
+                job.openFiles + job.sharedDependencies + job.argumentPaths
+                + [job.directory, URL(fileURLWithPath: job.identity.executable)]
+            for path in Set(used.map(\.standardizedFileURL.path)) { inside.append((path, index)) }
+        }
+        self.inside = inside.sorted { $0.path < $1.path }
+        self.around = around
+    }
+
+    func blockers(path: URL, manager: String? = nil) -> [DevProcessJob] {
+        let target = path.standardizedFileURL.path
+        var matches = Set<Int>()
+        for (prefix, exact) in [(target, true), (target + "/", false)] {
+            var index = inside.partitioningIndex { $0.path >= prefix }
+            while index < inside.count, exact ? inside[index].path == prefix : inside[index].path.hasPrefix(prefix) {
+                matches.insert(inside[index].job)
+                index += 1
+            }
+        }
+        var parent = target
+        while parent.count > 1 {
+            matches.formUnion(around[parent] ?? [])
+            parent = (parent as NSString).deletingLastPathComponent
+        }
+        return jobs.enumerated()
+            .filter { matches.contains($0.offset) || manager.map($0.element.belongs(toManager:)) ?? false }
+            .map(\.element)
+    }
+}
+
+extension DevProcessJob {
+    /// A manager may not hold its cache open between operations, so its cache is kept for the entire job.
+    fileprivate func belongs(toManager manager: String) -> Bool {
+        name == manager || (manager == "uv" && name == "uvx")
+            || arguments.dropFirst().contains { URL(fileURLWithPath: $0).lastPathComponent == manager }
+            || (manager == "gradle" && name == "java" && arguments.contains { $0.contains("org.gradle") })
+            || (manager == "mvn" && name == "java"
+                && arguments.contains { $0.contains("org.codehaus.plexus") || $0.contains("maven") })
+    }
+}
+
+extension Array {
+    /// The first index whose element satisfies `predicate`, in an array already split by it.
+    fileprivate func partitioningIndex(_ predicate: (Element) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if predicate(self[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 }

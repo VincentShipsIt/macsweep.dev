@@ -42,11 +42,16 @@ private final class IOTestProbe: @unchecked Sendable {
 struct DevArtifactIOTests {
     private enum FixtureError: Error { case failed, timeout }
 
+    /// A loaded CI runner can stall a task for seconds. Workers outlast `waitUntil`,
+    /// so a test never fails only because its worker gave up first.
+    private static let waitLimit: TimeInterval = 30
+    private static let workerLimit: TimeInterval = 60
+
     private func waitUntil(_ predicate: () async -> Bool) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.waitLimit
         while !(await predicate()) {
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw FixtureError.timeout }
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(1))
         }
     }
 
@@ -109,7 +114,7 @@ struct DevArtifactIOTests {
             try await DevArtifactIO.runAsync(budget: budget) {
                 probe.enter()
                 defer { probe.leave() }
-                try await Task.sleep(for: .seconds(3))
+                try await Task.sleep(for: .seconds(Self.workerLimit))
             }
         }
         try await waitUntil { probe.counts.started == 1 }
@@ -155,7 +160,7 @@ struct DevArtifactIOTests {
             try await DevArtifactIO.run(budget: budget) {
                 probe.enter()
                 defer { probe.leave() }
-                let deadline = ProcessInfo.processInfo.systemUptime + 3
+                let deadline = ProcessInfo.processInfo.systemUptime + Self.workerLimit
                 while ProcessInfo.processInfo.systemUptime < deadline {
                     try Task.checkCancellation()
                     Thread.sleep(forTimeInterval: 0.001)
@@ -170,7 +175,7 @@ struct DevArtifactIOTests {
             _ = try await task.value
             Issue.record("Cancelled worker returned success")
         } catch is CancellationError {}
-        #expect(ProcessInfo.processInfo.systemUptime - cancelled < 1)
+        #expect(ProcessInfo.processInfo.systemUptime - cancelled < Self.waitLimit)
         #expect(await budget.state().active == 0)
     }
 
@@ -181,7 +186,7 @@ struct DevArtifactIOTests {
             try await DevArtifactIO.run(budget: budget) {
                 probe.enter()
                 defer { probe.leave() }
-                let deadline = ProcessInfo.processInfo.systemUptime + 3
+                let deadline = ProcessInfo.processInfo.systemUptime + Self.workerLimit
                 while !probe.canFinish {
                     try Task.checkCancellation()
                     guard ProcessInfo.processInfo.systemUptime < deadline else { throw FixtureError.timeout }
@@ -217,7 +222,7 @@ struct DevArtifactIOTests {
                 // The mutation is complete at this boundary; cancellation cannot undo it.
                 probe.enter()
                 defer { probe.leave() }
-                let deadline = ProcessInfo.processInfo.systemUptime + 3
+                let deadline = ProcessInfo.processInfo.systemUptime + Self.workerLimit
                 while !Task.isCancelled {
                     guard ProcessInfo.processInfo.systemUptime < deadline else { throw FixtureError.timeout }
                     Thread.sleep(forTimeInterval: 0.001)

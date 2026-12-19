@@ -46,6 +46,7 @@ struct DeveloperCLILogsModule: ScanModule {
             throw DevArtifactSafetyError("Invalid gcloud retention policy.")
         }
         let snapshot = try await processSnapshot()
+        let usage = ProcessUsage(snapshot)
         let entries: [Entry] = try await DevArtifactIO.run { try self.inventory() }
         var retainedBytes: Int64 = 0
         var items: [CleanupItem] = []
@@ -54,7 +55,7 @@ struct DeveloperCLILogsModule: ScanModule {
             let keepForSize = retainedBytes < retention.retainedBytes
             let (sum, overflow) = retainedBytes.addingReportingOverflow(entry.size)
             retainedBytes = overflow ? Int64.max : sum
-            let blockers = ManagedCleanupEvidence.blockers(snapshot, path: entry.path)
+            let blockers = usage.blockers(path: entry.path)
             var reason = ManagedCleanupEvidence.activityReason(snapshot, blockers: blockers)
             do { _ = try await DevArtifactIO.run { try ManagedCleanupEvidence.nodes(entry.path, module: id) } } catch {
                 reason = reason ?? error.localizedDescription
@@ -136,16 +137,18 @@ struct DeveloperCLILogsModule: ScanModule {
 
     func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
         // Recompute retention over the complete exact-root inventory, not just the selection.
-        let fresh = try await scan()
+        let eligible = Set(
+            try await scan().filter { $0.managedCleanupReceipt?.isEligible == true }.map(\.path))
+        let recent = RecentUsage(snapshot: processSnapshot)
         return await cleanItems(items, dryRun: false) { item, _ in
             try Task.checkCancellation()
             guard Self.isLogPath(item.path, home: homeDirectory), let receipt = item.managedCleanupReceipt,
                 receipt.isEligible,
-                fresh.contains(where: { $0.path == item.path && $0.managedCleanupReceipt?.isEligible == true })
+                eligible.contains(item.path)
             else { throw DevArtifactSafetyError("Log no longer meets retention/activity policy. Rescan first.") }
             try await DevArtifactIO.run { try ManagedCleanupEvidence.validate(receipt, path: item.path, module: id) }
-            let snapshot = try await processSnapshot()
-            let blockers = ManagedCleanupEvidence.blockers(snapshot, path: item.path)
+            let (snapshot, usage) = try await recent.current()
+            let blockers = usage.blockers(path: item.path)
             if let reason = ManagedCleanupEvidence.activityReason(snapshot, blockers: blockers) {
                 throw DevArtifactSafetyError(reason)
             }
@@ -154,5 +157,23 @@ struct DeveloperCLILogsModule: ScanModule {
                 if !dryRun { try remove(item.path) }
             }
         }
+    }
+}
+
+/// Inspecting every process takes about half a second, which adds up to over half an hour for thousands
+/// of logs, so items removed within the same two seconds share one inspection.
+private actor RecentUsage {
+    private let snapshot: @Sendable () async throws -> DevProcessSnapshot
+    private var latest: (started: TimeInterval, snapshot: DevProcessSnapshot, usage: ProcessUsage)?
+
+    init(snapshot: @escaping @Sendable () async throws -> DevProcessSnapshot) { self.snapshot = snapshot }
+
+    func current() async throws -> (DevProcessSnapshot, ProcessUsage) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let latest, now - latest.started < 2 { return (latest.snapshot, latest.usage) }
+        let fresh = try await snapshot()
+        let usage = ProcessUsage(fresh)
+        latest = (now, fresh, usage)
+        return (fresh, usage)
     }
 }

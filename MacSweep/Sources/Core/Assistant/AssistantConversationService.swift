@@ -47,7 +47,7 @@ struct AssistantProviderDetector {
             // covers every kind, so in practice nothing is dropped.
             guard let providerConfig = config.providers[provider]
                 ?? AssistantProvidersConfiguration.default.providers[provider] else { return nil }
-            let installed = executablePath(for: providerConfig.command) != nil
+            let installed = AgentCLI.path(for: providerConfig.command) != nil
             let configured = configLocation(for: provider) != nil
             let state: AssistantProviderState
 
@@ -70,17 +70,6 @@ struct AssistantProviderDetector {
                 note: configLocation(for: provider)?.path
             )
         }
-    }
-
-    private func executablePath(for command: String) -> String? {
-        let path = Foundation.ProcessInfo.processInfo.environment["PATH"] ?? ""
-        for directory in path.split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent(command).path
-            if FileManager.default.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        return nil
     }
 
     private func configLocation(for provider: AssistantProviderKind) -> URL? {
@@ -191,8 +180,7 @@ actor AssistantConversationService {
             result = try await providerProcess.run(
                 provider: provider,
                 executable: "/usr/bin/env",
-                arguments: [
-                    providerConfig.command,
+                arguments: AgentCLI.launchArguments(providerConfig.command) + [
                     "exec",
                     "--skip-git-repo-check",
                     "--sandbox", "read-only",
@@ -209,8 +197,7 @@ actor AssistantConversationService {
             result = try await providerProcess.run(
                 provider: provider,
                 executable: "/usr/bin/env",
-                arguments: [
-                    providerConfig.command,
+                arguments: AgentCLI.launchArguments(providerConfig.command) + [
                     "-p",
                     "--model", providerConfig.model,
                     "--effort", providerConfig.reasoningEffort,

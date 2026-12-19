@@ -57,7 +57,7 @@ public struct HeadlessModuleDescriptor: Codable, Sendable {
     }
 }
 
-public struct HeadlessCleanupError: Codable, Sendable {
+public struct HeadlessCleanupError: Codable, Equatable, Sendable {
     public let path: String
     public let message: String
 

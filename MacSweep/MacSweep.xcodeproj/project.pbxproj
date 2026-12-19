@@ -8,9 +8,25 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000004 /* Sparkle */; };
+		A10000000000000000000011 /* dev.macsweep.app.background-audit.plist in Copy LaunchAgents */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* dev.macsweep.app.background-audit.plist */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		A10000000000000000000012 /* Copy LaunchAgents */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchAgents;
+			dstSubfolderSpec = 1;
+			files = (
+				A10000000000000000000011 /* dev.macsweep.app.background-audit.plist in Copy LaunchAgents */,
+			);
+			name = "Copy LaunchAgents";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		A10000000000000000000010 /* dev.macsweep.app.background-audit.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "dev.macsweep.app.background-audit.plist"; path = "LaunchAgents/dev.macsweep.app.background-audit.plist"; sourceTree = SOURCE_ROOT; };
 		E5E7FAAC9E7BE7D1A5ABEAF5 /* MacSweep.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacSweep.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -120,6 +136,7 @@
 			isa = PBXGroup;
 			children = (
 				C5EB2394C8E6771356D95724 /* Sources */,
+				A10000000000000000000010 /* dev.macsweep.app.background-audit.plist */,
 				F707815E5D63601C3AB1F204 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -142,6 +159,7 @@
 				4D17E5002B7A397948873882 /* Sources */,
 				A10000000000000000000002 /* Frameworks */,
 				CB4F605D116263252299690B /* Resources */,
+				A10000000000000000000012 /* Copy LaunchAgents */,
 			);
 			buildRules = (
 			);

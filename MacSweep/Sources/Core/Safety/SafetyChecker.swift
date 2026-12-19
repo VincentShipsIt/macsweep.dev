@@ -946,6 +946,7 @@ struct DeletionGuard {
     /// Defaults key backing Settings → Safety → "Max delete size" (stored in GB).
     static let maxDeleteSizeGBKey = "maxDeleteSizeGB"
     static let defaultMaxDeleteSizeGB = 10.0
+    static let unmeasurableReason = "Unable to safely measure every selected path immediately before deletion."
 
     /// Guard configured from user preferences (Settings → Safety). Falls back
     /// to the built-in defaults when the user has never touched the setting.
@@ -1003,15 +1004,7 @@ struct DeletionGuard {
         for item in items {
             switch item.target {
             case .fileSystem(let path, let type):
-                let expectedType: LiveDeletionByteCounter.ExpectedNodeType
-                switch type {
-                case .file:
-                    expectedType = .regularFile
-                case .directory:
-                    expectedType = .directory
-                case .symbolicLink:
-                    expectedType = .symbolicLink
-                case .action:
+                guard let expectedType = LiveDeletionByteCounter.ExpectedNodeType(type) else {
                     return .blocked(reason: "Filesystem cleanup target has an invalid action type")
                 }
                 filesystemRoots.append(.init(url: path, expectedType: expectedType))
@@ -1045,15 +1038,35 @@ struct DeletionGuard {
             return .blocked(reason: maximumExceededReason)
         } catch {
             return .blocked(
-                reason: "Unable to safely measure every selected path immediately before deletion."
+                reason: Self.unmeasurableReason
             )
         }
+    }
+
+    /// Splits off the items that make a complete measurement impossible right
+    /// now. Says nothing about size: evaluate what is left as usual.
+    func separatingUnmeasurable(
+        _ items: [CleanupItem]
+    ) -> (measurable: [CleanupItem], unmeasurable: [CleanupItem]) {
+        var indices: [Int] = []
+        var roots: [LiveDeletionByteCounter.FilesystemRoot] = []
+        for (index, item) in items.enumerated() {
+            guard case .fileSystem(let path, let type) = item.target,
+                  let expectedType = LiveDeletionByteCounter.ExpectedNodeType(type) else { continue }
+            indices.append(index)
+            roots.append(.init(url: path, expectedType: expectedType))
+        }
+        let failed = Set(LiveDeletionByteCounter().unmeasurableRoots(in: roots).map { indices[$0] })
+        return (
+            items.indices.filter { !failed.contains($0) }.map { items[$0] },
+            items.indices.filter { failed.contains($0) }.map { items[$0] }
+        )
     }
 
     /// Pure threshold classification after a complete live measurement.
     func classify(measuredTotalSize totalSize: Int64) -> PreflightResult {
         guard totalSize >= 0 else {
-            return .blocked(reason: "Unable to safely measure every selected path immediately before deletion.")
+            return .blocked(reason: Self.unmeasurableReason)
         }
         if totalSize > maxTotalSize {
             return maximumExceededResult

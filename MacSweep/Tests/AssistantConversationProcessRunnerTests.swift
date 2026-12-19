@@ -75,16 +75,17 @@ struct AssistantConversationProcessRunnerTests {
         #expect(invocation.executable == "/usr/bin/env")
         #expect(invocation.timeout == AssistantProviderProcess.timeout)
         #expect(invocation.timeout == 600)
-        #expect(invocation.arguments.count == 9)
-        #expect(Array(invocation.arguments.prefix(7)) == [
+        #expect(invocation.arguments.count == 10)
+        #expect(Array(invocation.arguments.prefix(8).dropFirst()) == [
             "test-claude",
             "-p",
             "--model", "test-model",
             "--effort", "high",
             "--json-schema"
         ])
-        #expect(invocation.arguments[7].contains(#""required": ["explanation", "modules""#))
-        #expect(invocation.arguments[8].contains("User request:\ninspect caches"))
+        #expect(invocation.arguments[0].hasPrefix("PATH="))
+        #expect(invocation.arguments[8].contains(#""required": ["explanation", "modules""#))
+        #expect(invocation.arguments[9].contains("User request:\ninspect caches"))
         #expect(plan.provider == .claude)
         #expect(!plan.usedFallback)
         #expect(plan.explanation == "Provider plan")

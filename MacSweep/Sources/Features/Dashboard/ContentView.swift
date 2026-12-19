@@ -98,6 +98,8 @@ struct ContentView: View {
     }
 
     private var readyQueueBadge: String? {
+        let requests = appState.agentCleanupRequests.count
+        if requests > 0 { return requests == 1 ? "1 request" : "\(requests) requests" }
         guard let bytes = appState.auditSnapshot?.readyBytes, bytes > 0 else { return nil }
         return bytes.formattedFileSize
     }
@@ -460,12 +462,14 @@ struct GeneralSettingsView: View {
                 }
             } footer: {
                 Text(
-                    "Background scans run while MacSweep is open. "
+                    "These scans run while MacSweep is open. "
                         + "Changing the interval schedules the next scan from now when enabled."
                 )
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            BackgroundAuditSettingsSection()
 
             Section {
                 Picker("Update channel", selection: $updateChannelRaw) {

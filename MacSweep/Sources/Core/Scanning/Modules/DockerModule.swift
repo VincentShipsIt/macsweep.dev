@@ -231,6 +231,16 @@ struct DockerModule: ScanModule {
         return result.isEmpty ? nil : result
     }
 
+    /// One refused action stops the whole batch, so say so on the others too.
+    private static func notRunErrors(for items: [CleanupItem], besides errors: [CleanupError]) -> [CleanupError] {
+        items.filter { errors.failure(affecting: $0) == nil }.map {
+            CleanupError(
+                path: $0.path,
+                message: "Not run because another Docker action was refused; rescan before cleaning"
+            )
+        }
+    }
+
     func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
         var processed = 0
         var freed: Int64 = 0
@@ -288,6 +298,7 @@ struct DockerModule: ScanModule {
         // Duplicate declarations make the per-action upper bound ambiguous.
         // Reject the whole Docker batch before querying or pruning.
         guard !hasDuplicate else {
+            errors.append(contentsOf: Self.notRunErrors(for: uniqueCandidates.map(\.item), besides: errors))
             return CleanupResult(itemsProcessed: 0, bytesFreed: 0, errors: errors)
         }
 
@@ -328,6 +339,7 @@ struct DockerModule: ScanModule {
         // containers execute last so this batch cannot inflate a later action.
         guard verificationErrors.isEmpty else {
             errors.append(contentsOf: verificationErrors)
+            errors.append(contentsOf: Self.notRunErrors(for: uniqueCandidates.map(\.item), besides: errors))
             return CleanupResult(itemsProcessed: 0, bytesFreed: 0, errors: errors)
         }
 
