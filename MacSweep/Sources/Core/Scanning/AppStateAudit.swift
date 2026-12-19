@@ -65,9 +65,14 @@ extension AppState {
         let removed = pathsRemovedDuringAudit
         pathsRemovedDuringAudit = []
         auditSnapshot = passiveAuditService.applyingCurrentRules(snapshot.removing(paths: removed))
-        guard !removed.isEmpty else { return }
+        removeFromAuditCache(removed)
+    }
+
+    /// Keeps removed items from coming back when the saved audit is next loaded.
+    func removeFromAuditCache(_ paths: Set<String>) {
+        guard !paths.isEmpty else { return }
         do {
-            try passiveAuditService.cacheStore.removePaths(removed)
+            try passiveAuditService.cacheStore.removePaths(paths)
         } catch {
             Log.scanError("Failed to update audit cache: \(error.localizedDescription)")
         }

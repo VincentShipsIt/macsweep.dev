@@ -119,6 +119,7 @@ extension ScanModule {
             }
 
             do {
+                try CleanupFileRemover.approvalCheck?(item.path)
                 let action = try await remove(item, checker)
                 processed += 1
                 freed += item.size

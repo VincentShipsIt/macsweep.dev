@@ -150,6 +150,12 @@ final class CleanupHistoryStore: @unchecked Sendable {
         queue.sync { loadHistory() }
     }
 
+    /// Files cleaned at or after `date`, by any MacSweep process.
+    func completedPaths(since date: Date) -> Set<String> {
+        Set(history.lazy.filter { $0.timestamp >= date }.flatMap(\.records)
+            .filter { $0.outcome == .completed && $0.originalPath.hasPrefix("/") }.map(\.originalPath))
+    }
+
     @discardableResult
     func record(items: [CleanupItem], result: CleanupResult) -> CleanupHistoryRun? {
         record(

@@ -21,7 +21,6 @@ struct AutonomousDiskAuditor: Sendable {
         let path: String
         let sizeBytes: Int64
         let lastModified: Date?
-        let sampleChildren: [String]
     }
 
     struct AuditOutput: Sendable {
@@ -358,15 +357,10 @@ struct AutonomousDiskAuditor: Sendable {
                 let size = measurement.bytes
                 guard size >= minimumInterestingBytes else { continue }
 
-                let sample = (try? fm.contentsOfDirectory(atPath: child.path))?
-                    .prefix(6)
-                    .sorted() ?? []
-
                 measured.append(MeasuredDirectory(
                     path: standardized,
                     sizeBytes: size,
-                    lastModified: values.contentModificationDate,
-                    sampleChildren: Array(sample)
+                    lastModified: values.contentModificationDate
                 ))
             }
         }
@@ -561,20 +555,18 @@ struct AutonomousDiskAuditor: Sendable {
         return nil
     }
 
+    /// The README promises that only folder paths and sizes leave the Mac, so add nothing else.
     static func makeAuditPrompt(directories: [MeasuredDirectory]) -> String {
-        let formatter = ISO8601DateFormatter()
-        let lines = directories.map { dir -> String in
-            let modified = dir.lastModified.map { formatter.string(from: $0) } ?? "unknown"
-            let children = dir.sampleChildren.isEmpty ? "" : " | sample: \(dir.sampleChildren.joined(separator: ", "))"
-            return "- \(dir.path) | size=\(dir.sizeBytes.formattedFileSize) | modified=\(modified)\(children)"
-        }.joined(separator: "\n")
+        let lines = directories
+            .map { "- \($0.path) | size=\($0.sizeBytes.formattedFileSize)" }
+            .joined(separator: "\n")
 
         return """
         You are MacSweep's read-only passive disk auditor for a developer Mac.
         Review the measured heavy directories below and identify genuine cleanup or review candidates.
 
         Rules:
-        - ONLY reference exact paths present in the list below (or safe cache subdirectories you can see in sample children).
+        - ONLY reference exact paths present in the list below.
         - NEVER flag conversation archives (.claude/projects, .codex/sessions, .codex/archived_sessions, local-agent-mode-sessions), credentials, keychains, SSH keys, mail databases, or user source code.
         - Mark `recommended_tier` as "ready-to-clean" ONLY for strictly regenerable caches (GPU/Code/Shader caches, browser caches, temp build caches).
         - Mark `recommended_tier` as "needs-review" for downloaded models, app data, exports, installers, or anything the user might still want.

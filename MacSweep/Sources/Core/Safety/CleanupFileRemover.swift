@@ -13,11 +13,16 @@ import Foundation
 /// assistant-watchlist targets, AI-suggested deletions, privacy artifacts,
 /// package-manager stores, network config — is routed through `recoverable`.
 enum CleanupFileRemover {
+    /// Set while an approved plan runs. Called right before each removal, and
+    /// throws `ApprovedItemChanged` when the file is no longer the approved one.
+    @TaskLocal static var approvalCheck: (@Sendable (URL) throws -> Void)?
+
     /// Move the item to the Trash (reversible). Throws if the item does not exist
     /// or the volume has no Trash. `module` attributes the deletion in the safety
     /// audit log.
     static func recoverable(_ url: URL, module: String) throws {
         do {
+            try approvalCheck?(url)
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
         } catch {
             Log.deletion(path: url, module: module, disposition: .trash, error: error)
@@ -30,6 +35,7 @@ enum CleanupFileRemover {
     /// removal. `module` attributes the deletion in the safety audit log.
     static func permanent(_ url: URL, module: String) throws {
         do {
+            try approvalCheck?(url)
             try FileManager.default.removeItem(at: url)
         } catch {
             Log.deletion(path: url, module: module, disposition: .delete, error: error)
@@ -43,6 +49,12 @@ enum CleanupFileRemover {
     /// atomic with respect to emptiness: it fails rather than removing a late
     /// arrival, including a protected descendant.
     static func permanentEmptyDirectory(_ url: URL, module: String) throws {
+        do {
+            try approvalCheck?(url)
+        } catch {
+            Log.deletion(path: url, module: module, disposition: .delete, error: error)
+            throw error
+        }
         let status = url.path.withCString { Darwin.rmdir($0) }
         guard status == 0 else {
             let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -51,4 +63,10 @@ enum CleanupFileRemover {
         }
         Log.deletion(path: url, module: module, disposition: .delete)
     }
+}
+
+/// An item stopped matching what the person approved, so it was left in place.
+struct ApprovedItemChanged: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
 }

@@ -88,7 +88,8 @@ struct ScanProgressUpdate: Sendable, Equatable {
 typealias ScanProgressHandler = @Sendable (ScanProgressUpdate) async -> Void
 
 actor ScanEngine {
-    private struct PartialCleanupFailure: Error {
+    /// A module stopped the cleanup. Keeps what finished before it.
+    struct PartialCleanupFailure: Error {
         let finalizedItems: [CleanupItem]
         let partialResult: CleanupResult
         let remainingItems: [CleanupItem]
@@ -365,6 +366,19 @@ actor ScanEngine {
     /// gate, not advisory. Defaults to `false` so any caller that forgets to
     /// confirm fails closed rather than silently deleting.
     func clean(items: [CleanupItem], dryRun: Bool, confirmedLargeDeletion: Bool = false) async throws -> CleanupResult {
+        do {
+            return try await cleanKeepingPartialResult(
+                items: items, dryRun: dryRun, confirmedLargeDeletion: confirmedLargeDeletion)
+        } catch let partial as PartialCleanupFailure {
+            throw partial.underlyingError
+        }
+    }
+
+    /// `clean`, but a module that stops the run throws `PartialCleanupFailure`,
+    /// for callers that report on every item.
+    func cleanKeepingPartialResult(
+        items: [CleanupItem], dryRun: Bool, confirmedLargeDeletion: Bool
+    ) async throws -> CleanupResult {
         let safeIDs = Set(items.filter { safetyChecker.validateForCleanup($0, moduleID: $0.module).isSafe }.map(\.id))
         let items = items.filter { safeIDs.contains($0.id) }.withoutOverlappingTargets()
             + items.filter { !safeIDs.contains($0.id) }
@@ -407,7 +421,7 @@ actor ScanEngine {
                     error: partial.underlyingError
                 )
             }
-            throw partial.underlyingError
+            throw partial
         } catch {
             Log.scanError("Cleanup failed: \(error.localizedDescription)")
             cleanupHistoryStore.recordFailure(items: items, error: error)
@@ -539,8 +553,27 @@ actor ScanEngine {
                         confirmedLargeDeletion: confirmedLargeDeletion
                     )
                 }
-                let result = try await entry.module.clean(items: entry.items, dryRun: dryRun)
-                progress.finalize(entry.items, result: result)
+                // An earlier module may have run for minutes, so drop what changed meanwhile.
+                let items = dryRun ? entry.items : entry.items.filter { item in
+                    do {
+                        try CleanupFileRemover.approvalCheck?(item.path)
+                        return true
+                    } catch {
+                        progress.errors.append(CleanupError(
+                            path: item.path, message: error.localizedDescription, underlyingError: error))
+                        progress.finalize([item])
+                        return false
+                    }
+                }
+                guard !items.isEmpty else { continue }
+                let result = try await entry.module.clean(items: items, dryRun: dryRun)
+                progress.finalize(items, result: result)
+                if !dryRun, result.itemsProcessed == 0 {
+                    // Never report success for an item the module says nothing about.
+                    progress.errors.append(contentsOf: items
+                        .filter { result.errors.failure(affecting: $0) == nil }
+                        .map { CleanupError(path: $0.path, message: "Nothing was cleaned.") })
+                }
             } catch {
                 guard !dryRun else { throw error }
                 throw partialCleanupFailure(

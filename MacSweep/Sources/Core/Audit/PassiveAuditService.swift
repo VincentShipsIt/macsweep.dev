@@ -40,6 +40,7 @@ public struct PassiveAuditService: Sendable {
 
     public let cacheStore: PassiveAuditCacheStore
     private let homeDirectory: URL
+    var cleanupHistory = CleanupHistoryStore.shared
 
     public init(
         cacheStore: PassiveAuditCacheStore = .shared,
@@ -250,14 +251,16 @@ public struct PassiveAuditService: Sendable {
             durationSeconds: duration
         )
 
-        return commit(snapshot)
+        return commit(snapshot, startedAt: startTime)
     }
 
     /// Persists a finished audit. A cancelled audit is incomplete, so it never replaces the saved one.
+    /// Leaves out what was cleaned since `startedAt`: the app can clean files while a background audit runs.
     func commit(
-        _ audited: PassiveAuditSnapshot, lastScanStore: LastScanStore = .shared
+        _ audited: PassiveAuditSnapshot, startedAt: Date? = nil, lastScanStore: LastScanStore = .shared
     ) -> PassiveAuditSnapshot {
-        let snapshot = applyingCurrentRules(audited)
+        let cleaned = startedAt.map(cleanupHistory.completedPaths(since:)) ?? []
+        let snapshot = applyingCurrentRules(audited.removing(paths: cleaned))
         guard !Task.isCancelled else {
             return snapshot.replacing(
                 candidates: snapshot.candidates,

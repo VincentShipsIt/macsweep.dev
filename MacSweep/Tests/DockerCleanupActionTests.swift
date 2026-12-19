@@ -292,8 +292,9 @@ struct DockerCleanupActionTests {
 
         #expect(result.itemsProcessed == 0)
         #expect(result.bytesFreed == 0)
-        #expect(result.errors.count == 1)
-        #expect(result.errors.first?.message.localizedCaseInsensitiveContains("rescan") == true)
+        #expect(items.allSatisfy { result.errors.failure(affecting: $0) != nil }, "neither action ran")
+        #expect(result.errors.count == 2)
+        #expect(result.errors.allSatisfy { $0.message.localizedCaseInsensitiveContains("rescan") })
         #expect(await recorder.recordedInvocations().map(\.arguments) == [
             ["system", "df", "--format", "{{json .}}"],
         ])

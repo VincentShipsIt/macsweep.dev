@@ -196,7 +196,10 @@ def call(tool, **arguments):
 failed, text = call("macsweep_dry_run", modules=["trash-bins"])
 assert not failed, text
 plan = json.loads(text)
-assert [os.path.realpath(item["path"]) for item in plan["items"]] == [os.path.realpath(log)], text
+# The module also lists the Trash of mounted volumes, so look only inside the fixture home.
+home = os.path.realpath(os.environ["CFFIXED_USER_HOME"]) + os.sep
+planned = [os.path.realpath(item["path"]) for item in plan["items"]]
+assert [path for path in planned if path.startswith(home)] == [os.path.realpath(log)], text
 for arguments in ({}, {"plan_id": "not-a-plan"}, {"plan_id": plan["planId"], "paths": [log]}):
     failed, text = call("macsweep_request_cleanup", **arguments)
     assert failed, text

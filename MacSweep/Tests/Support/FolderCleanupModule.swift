@@ -8,7 +8,7 @@ struct FolderCleanupModule: ScanModule {
         let errorDescription: String?
     }
 
-    let id = "folder"
+    var id = "folder"
     let name = "Folder"
     let description = "Test folder"
     let icon = "folder"
@@ -17,6 +17,10 @@ struct FolderCleanupModule: ScanModule {
     var refusing: Set<String> = []
     /// Throws when reaching this file, after removing the ones before it.
     var throwingAt: String?
+    /// Runs before each removal, so a test can change files mid-cleanup.
+    var beforeRemoving: @Sendable (String) -> Void = { _ in }
+    /// Reports nothing cleaned and no errors.
+    var doesNothing = false
     /// While this file exists, scans fail.
     var scanFailureMarker: URL?
 
@@ -34,6 +38,7 @@ struct FolderCleanupModule: ScanModule {
     }
 
     func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
+        if !dryRun, doesNothing { return CleanupResult(itemsProcessed: 0, bytesFreed: 0, errors: []) }
         var errors: [CleanupError] = []
         var freed: Int64 = 0
         for item in items.sorted(by: { $0.path.path < $1.path.path }) {
@@ -43,7 +48,16 @@ struct FolderCleanupModule: ScanModule {
                 errors.append(CleanupError(path: item.path, message: "in use"))
                 continue
             }
-            if !dryRun { try FileManager.default.removeItem(at: item.path) }
+            if !dryRun {
+                beforeRemoving(name)
+                do {
+                    try CleanupFileRemover.permanent(item.path, module: id)
+                } catch {
+                    errors.append(CleanupError(
+                        path: item.path, message: error.localizedDescription, underlyingError: error))
+                    continue
+                }
+            }
             freed += item.size
         }
         return CleanupResult(itemsProcessed: items.count - errors.count, bytesFreed: freed, errors: errors)

@@ -95,19 +95,15 @@ struct AgentCleanupExecutor: Sendable {
         }
 
         do {
-            let result = try await engine.clean(
-                items: ready.map(\.fresh),
-                dryRun: false,
-                confirmedLargeDeletion: true
-            )
-            for (item, fresh) in ready {
-                if let error = result.errors.failure(affecting: fresh) {
-                    entries.append(.init(item, outcome: .failed, message: error.message))
-                } else {
-                    let action = result.historyActions[fresh.id] ?? CleanupHistoryAction.action(for: fresh)
-                    entries.append(.init(item, outcome: .removed, action: action.rawValue))
-                }
+            let check = Self.approvalCheck(for: ready.map(\.planned))
+            let result = try await CleanupFileRemover.$approvalCheck.withValue(check) {
+                try await engine.cleanKeepingPartialResult(
+                    items: ready.map(\.fresh),
+                    dryRun: false,
+                    confirmedLargeDeletion: true
+                )
             }
+            entries += ready.map { Self.entry(for: $0.planned, $0.fresh, in: result) }
             let plan = try store.finish(
                 id: review.plan.id,
                 state: entries.contains { $0.outcome == .failed } ? .failed : .completed,
@@ -117,22 +113,56 @@ struct AgentCleanupExecutor: Sendable {
         } catch let error as AgentCleanupPlanError {
             throw error
         } catch {
-            // The engine stops at the first module-level error and loses the
-            // partial result, so look at the disk to see what it got to.
+            // Modules that finished reported on their items. For the rest, look
+            // at the disk to see what the module that stopped got to.
+            let partial = error as? ScanEngine.PartialCleanupFailure
+            let message = (partial?.underlyingError ?? error).localizedDescription
+            let finalized = Set(partial?.finalizedItems.map(\.id) ?? [])
             for (item, fresh) in ready {
-                if Self.wasCleaned(fresh) {
+                if let partial, finalized.contains(fresh.id) {
+                    entries.append(Self.entry(for: item, fresh, in: partial.partialResult))
+                } else if Self.wasCleaned(fresh) {
                     entries.append(.init(item, outcome: .removed, action: item.disposition))
                 } else {
-                    entries.append(.init(item, outcome: .failed, message: error.localizedDescription))
+                    entries.append(.init(item, outcome: .failed, message: message))
                 }
             }
             let plan = try store.finish(
                 id: review.plan.id,
                 state: .failed,
-                receipt: AgentCleanupReceipt(entries: entries, message: error.localizedDescription)
+                receipt: AgentCleanupReceipt(entries: entries, message: message)
             )
             return (plan, nil)
         }
+    }
+
+    /// Refuses to remove an approved item, or anything inside one, once it is no
+    /// longer the file the person approved.
+    private static func approvalCheck(for items: [AgentCleanupPlan.Item]) -> @Sendable (URL) throws -> Void {
+        let approved = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        return { url in
+            var path = url.path
+            while path.count > 1 {
+                if let item = approved[path] {
+                    if let reason = item.identityChangeReason() { throw ApprovedItemChanged(reason: reason) }
+                    return
+                }
+                path = (path as NSString).deletingLastPathComponent
+            }
+        }
+    }
+
+    private static func entry(
+        for item: AgentCleanupPlan.Item, _ fresh: CleanupItem, in result: CleanupResult
+    ) -> AgentCleanupReceipt.Entry {
+        guard let error = result.errors.failure(affecting: fresh) else {
+            let action = result.historyActions[fresh.id] ?? CleanupHistoryAction.action(for: fresh)
+            return .init(item, outcome: .removed, action: action.rawValue)
+        }
+        if let changed = error.underlyingError as? ApprovedItemChanged {
+            return .init(item, outcome: .skipped, message: changed.reason)
+        }
+        return .init(item, outcome: .failed, message: error.message)
     }
 
     private static func wasCleaned(_ item: CleanupItem) -> Bool {

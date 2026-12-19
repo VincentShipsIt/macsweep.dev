@@ -33,10 +33,14 @@ enum DevArtifactIO {
     ) async throws -> T {
         return try await budget.withPermit {
             try Task.checkCancellation()
+            // A detached task inherits no task-locals, so hand them over.
             let collector = ScanDiagnostics.current
+            let approvalCheck = CleanupFileRemover.approvalCheck
             let worker = Task.detached(priority: .utility) {
                 try Task.checkCancellation()
-                return try await ScanDiagnostics.$current.withValue(collector) { try await operation() }
+                return try await ScanDiagnostics.$current.withValue(collector) {
+                    try await CleanupFileRemover.$approvalCheck.withValue(approvalCheck) { try await operation() }
+                }
             }
             let result = try await withTaskCancellationHandler {
                 try await worker.value

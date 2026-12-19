@@ -62,7 +62,7 @@ extension AppState {
                 _ = try await agentCleanupExecutor.execute(review)
                 agentCleanupNotice = .init(
                     isError: false,
-                    message: "Nothing to clean. Every item changed or is gone since the agent's scan."
+                    message: "Nothing to clean. \(review.skippedReasons)"
                 )
             }
         } catch {
@@ -82,7 +82,9 @@ extension AppState {
                 recordCleanupPerformance(result)
             }
             if let receipt = plan.receipt {
-                dropFromAudit(Set(receipt.entries.filter { $0.outcome == .removed }.map(\.path)))
+                let removed = Set(receipt.entries.filter { $0.outcome == .removed }.map(\.path))
+                dropFromAudit(removed)
+                removeFromAuditCache(removed)
                 agentCleanupNotice = .init(isError: plan.state == .failed, message: receipt.summary)
             }
             await refreshDiskUsage()
@@ -101,6 +103,15 @@ extension AppState {
             agentCleanupNotice = .init(isError: true, message: error.localizedDescription)
         }
         refreshAgentCleanupRequests()
+    }
+}
+
+extension AgentCleanupReview {
+    /// Why items were left out: up to three different reasons, most common first.
+    var skippedReasons: String {
+        Dictionary(grouping: skipped.compactMap(\.message), by: { $0 })
+            .sorted { ($1.value.count, $0.key) < ($0.value.count, $1.key) }
+            .prefix(3).map(\.key).joined(separator: " ")
     }
 }
 

@@ -163,6 +163,7 @@ struct AgentCleanupExecutorTests {
         init(
             limit: Int64? = nil,
             lockedFolder: Bool? = nil,
+            laterModule: FolderCleanupModule? = nil,
             _ configure: (inout FolderCleanupModule) -> Void = { _ in }
         ) async throws {
             root = FileManager.default.temporaryDirectory
@@ -180,11 +181,12 @@ struct AgentCleanupExecutorTests {
             var module = FolderCleanupModule(folder: folder)
             module.scanFailureMarker = root.appendingPathComponent("scan-fails")
             configure(&module)
+            let modules = [module] + (laterModule.map { [$0] } ?? [])
 
             store = AgentCleanupPlanStore(directory: root.appendingPathComponent("plans"))
-            let engine = ScanEngine(modules: [module], cleanupHistoryStore: CleanupHistoryStore(inMemory: true))
+            let engine = ScanEngine(modules: modules, cleanupHistoryStore: CleanupHistoryStore(inMemory: true))
             plan = try await MacSweepHeadlessService(engine: engine).createAgentCleanupPlan(
-                request: HeadlessSelectionRequest(moduleIDs: ["folder"], smartCare: false),
+                request: HeadlessSelectionRequest(moduleIDs: modules.map(\.id), smartCare: false),
                 store: store
             )
             _ = try store.request(id: plan.id, reason: nil)
@@ -192,7 +194,7 @@ struct AgentCleanupExecutorTests {
             var guardrail = DeletionGuard()
             if let limit { guardrail.maxTotalSize = limit }
             executor = AgentCleanupExecutor(store: store, engine: ScanEngine(
-                modules: [module],
+                modules: modules,
                 deletionGuard: guardrail,
                 cleanupHistoryStore: CleanupHistoryStore(inMemory: true)
             ))
@@ -304,6 +306,80 @@ struct AgentCleanupExecutorTests {
         #expect(fixture.remaining == ["b", "c"])
     }
 
+    @Test func fileChangedWhileEarlierItemsAreRemovedIsSkipped() async throws {
+        let fixture = try await Fixture { module in
+            let changed = module.folder.appendingPathComponent("b")
+            module.beforeRemoving = { if $0 == "a" { try? Data(count: 999).write(to: changed) } }
+        }
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .completed)
+        #expect(outcome("b", in: result.plan) == .skipped)
+        #expect(result.plan.receipt?.count(.removed) == 2)
+        #expect(fixture.remaining == ["b"])
+    }
+
+    @Test func itemsTheModuleSaysNothingAboutAreNotReportedAsRemoved() async throws {
+        let fixture = try await Fixture { $0.doesNothing = true }
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .failed)
+        #expect(result.plan.receipt?.count(.failed) == 3)
+        #expect(fixture.remaining == ["a", "b", "c"])
+    }
+
+    /// A second folder, cleaned after the fixture's own.
+    private func laterModule(in temp: borrowing TempTestDirectory) throws -> FolderCleanupModule {
+        try Data(count: 400).write(to: temp.url.appendingPathComponent("z"))
+        var module = FolderCleanupModule(folder: temp.url)
+        module.id = "folder-later"
+        return module
+    }
+
+    @Test func fileChangedWhileAnEarlierModuleRunsIsSkipped() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-agent-later")
+        let changed = temp.url.appendingPathComponent("z")
+        // This module ignores the per-removal check, so only the engine's own stops it.
+        var later = try laterModule(in: temp)
+        later.throwingAt = "z"
+        let fixture = try await Fixture(laterModule: later) {
+            $0.beforeRemoving = { if $0 == "c" { try? Data(count: 999).write(to: changed) } }
+        }
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .completed)
+        #expect(result.plan.receipt?.count(.removed) == 3)
+        #expect(result.plan.receipt?.entries.first { $0.module == "folder-later" }?.outcome == .skipped)
+    }
+
+    @Test func finishedOutcomesSurviveALaterModuleStopping() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-agent-later")
+        var later = try laterModule(in: temp)
+        later.throwingAt = "z"
+        let fixture = try await Fixture(laterModule: later) { $0.refusing = ["b"] }
+        let review = try await fixture.executor.prepareReview(planID: fixture.plan.id)
+        let result = try await fixture.executor.execute(review)
+        #expect(result.plan.state == .failed)
+        let entries = try #require(result.plan.receipt?.entries)
+        #expect(entries.first { $0.path.hasSuffix("/files/b") }?.message == "in use")
+        #expect(entries.first { $0.module == "folder-later" }?.message == "stopped halfway")
+        #expect(result.plan.receipt?.count(.removed) == 2)
+    }
+
+    @Test func approvalCheckReachesDetachedWorkers() async throws {
+        let temp = try TempTestDirectory(prefix: "macsweep-agent-detached")
+        let file = temp.url.appendingPathComponent("kept")
+        try Data(count: 1).write(to: file)
+        await #expect(throws: ApprovedItemChanged.self) {
+            try await CleanupFileRemover.$approvalCheck.withValue({ _ in
+                throw ApprovedItemChanged(reason: "changed")
+            }) {
+                try await DevArtifactIO.commit { try CleanupFileRemover.permanent(file, module: "test") }
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func failedRescanKeepsTheRequestOpen() async throws {
         let fixture = try await Fixture()
         try Data().write(to: fixture.root.appendingPathComponent("scan-fails"))
@@ -383,14 +459,30 @@ struct AgentCleanupApprovalTests {
     private typealias Fixture = AgentCleanupExecutorTests.Fixture
 
     private func state(for fixture: Fixture) -> AppState {
+        let cache = PassiveAuditCacheStore(fileURL: fixture.root.appendingPathComponent("audit-cache.json"))
         let executor = fixture.executor
         return AppState(
             initialFullDiskAccess: true, scanEngine: ScanEngine(modules: []),
             assistant: AssistantCoordinator(automaticallyReload: false),
             cleanupPerformanceStore: CleanupPerformanceStore(
                 defaults: UserDefaults(suiteName: "AgentCleanupApprovalTests.\(UUID())")!),
+            passiveAuditService: PassiveAuditService(cacheStore: cache, homeDirectory: fixture.root),
             agentCleanupExecutor: { executor },
             diskUsageProvider: { nil })
+    }
+
+    @Test func removedItemsLeaveTheSavedAudit() async throws {
+        let fixture = try await Fixture { $0.refusing = ["b"] }
+        let state = state(for: fixture)
+        let store = state.passiveAuditService.cacheStore
+        try store.save(PassiveAuditSnapshot(candidates: ["a", "b"].map {
+            AuditCandidate(
+                path: fixture.url($0).path, title: $0, detail: "", category: "Test", sizeBytes: 1,
+                tier: .readyToClean, origin: .deterministic, moduleID: "folder")
+        }))
+        let review = try #require(await state.prepareAgentCleanup(fixture.plan))
+        _ = await state.approveAgentCleanup(review)
+        #expect(store.load()?.candidates.map(\.title) == ["b"])
     }
 
     @Test func waitingRequestIsAnnouncedOnceAndRemovesNothing() async throws {
@@ -466,6 +558,7 @@ struct AgentCleanupApprovalTests {
         #expect(await state.prepareAgentCleanup(fixture.plan) == nil)
         #expect(state.agentCleanupRequests.isEmpty)
         #expect(state.agentCleanupNotice?.isError == false)
+        #expect(state.agentCleanupNotice?.message == "Nothing to clean. It was modified since the dry run.")
         #expect(fixture.remaining == ["a", "b", "c"])
     }
 
