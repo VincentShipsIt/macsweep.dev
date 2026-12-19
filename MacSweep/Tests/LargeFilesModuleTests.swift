@@ -248,4 +248,20 @@ final class LargeFilesModuleTests {
 
         #expect(names(items) == ["keep"])
     }
+
+    @Test func oneLevelIgnoreKeepsAnEarlierExceptionForFilesBelow() async throws {
+        try write(bigBytes, to: "ignored/keep/data.bin")
+        try write(bigBytes, to: "ignored/other/data.txt")
+        var module = module(.files)
+        let rules = UserProtectionRules(
+            ignoreContents: "ignored\n!ignored/keep\nignored/*",
+            protectContents: "",
+            homeURL: root
+        )
+        module.rules = { rules }
+
+        let items = try await module.scan()
+
+        #expect(names(items) == ["data.bin"])
+    }
 }

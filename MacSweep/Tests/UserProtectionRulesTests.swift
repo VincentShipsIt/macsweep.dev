@@ -269,6 +269,11 @@ struct UserProtectionRulesTests {
         // An exception before the rule, or for a sibling, changes nothing inside.
         #expect(skips("!~/Downloads/work/keep\n~/Downloads/work"))
         #expect(skips("~/Downloads/work\n!~/Downloads/work-old/keep"))
+        // `*` hides the folder but not what is inside it, so the earlier exception still counts.
+        let parent = "~/Downloads\n!~/Downloads/work\n"
+        #expect(!skips(parent + "~/Downloads/*"))
+        #expect(skips(parent + "~/Downloads/**"))
+        #expect(skips("~/Downloads/*"))
         // An exception never opens a folder MacSweep itself rejects.
         #expect(skips("/System/Library\n!/System/Library/Fonts", folder: URL(fileURLWithPath: "/System/Library")))
     }

@@ -194,9 +194,14 @@ struct UserProtectionRules: Sendable {
         /// Errs towards true: a glob counts when the text before its first wildcard fits.
         func mayMatchInside(_ normalizedFolder: String) -> Bool {
             let folder = normalizedFolder + "/"
+            guard regex != nil else { return matches(normalizedFolder) || normalizedPattern.hasPrefix(folder) }
             let fixedStart = normalizedPattern.prefix { $0 != "*" && $0 != "?" }
-            return fixedStart.hasPrefix(folder) || (regex != nil && folder.hasPrefix(fixedStart))
+            return fixedStart.hasPrefix(folder) || folder.hasPrefix(fixedStart)
         }
+
+        /// Whether matching a folder means matching everything below it too. A glob such as
+        /// `folder/*` matches only one level.
+        var includesDescendants: Bool { regex == nil || normalizedPattern.hasSuffix("/**") }
     }
 
     static let ignoreFilename = ".macsweepignore"
@@ -267,12 +272,14 @@ struct UserProtectionRules: Sendable {
         return .none
     }
 
-    /// Whether an exception after the ignore rule that hides `folder` may match below it.
+    /// Whether an exception may allow something inside an ignored folder. Only a later rule
+    /// that covers the whole folder cancels an earlier exception.
     func mayAllowInsideIgnoredFolder(_ folder: String) -> Bool {
         let normalizedFolder = SafetyChecker.caseNormalized(URL(fileURLWithPath: folder).standardized.path)
-        guard let ignoring = ignoreRules.lastIndex(where: { !$0.isException && $0.matches(normalizedFolder) })
-        else { return false }
-        return ignoreRules[ignoring...].contains { $0.isException && $0.mayMatchInside(normalizedFolder) }
+        let covering = ignoreRules.lastIndex {
+            !$0.isException && $0.includesDescendants && $0.matches(normalizedFolder)
+        }
+        return ignoreRules[(covering ?? 0)...].contains { $0.isException && $0.mayMatchInside(normalizedFolder) }
     }
 
     private func blockingPattern(in rules: [Rule], for normalizedPath: String) -> String? {

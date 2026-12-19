@@ -136,8 +136,8 @@ final class DuplicateFinderModuleTests {
         #expect(items.count == 1)
     }
 
-    @Test(arguments: ["ignored/keep", "ignored/*/*.bin"])
-    func exceptionsInsideIgnoredFoldersAreStillScanned(exception: String) async throws {
+    @Test(arguments: [["!ignored/keep"], ["!ignored/*/*.bin"], ["!ignored/keep", "ignored/*"]])
+    func exceptionsInsideIgnoredFoldersAreStillScanned(laterRules: [String]) async throws {
         for folder in ["ignored/keep", "ignored/other"] {
             try FileManager.default.createDirectory(
                 at: tempDir.appending(path: folder), withIntermediateDirectories: true)
@@ -150,7 +150,7 @@ final class DuplicateFinderModuleTests {
         var module = DuplicateFinderModule()
         module.searchPaths = [tempDir]
         let rules = UserProtectionRules(
-            ignoreContents: "\(tempDir.path)/ignored\n!\(tempDir.path)/\(exception)",
+            ignoreContents: (["ignored"] + laterRules).joined(separator: "\n"),
             protectContents: "",
             homeURL: tempDir
         )
