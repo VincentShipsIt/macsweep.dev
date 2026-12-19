@@ -123,16 +123,43 @@ final class DuplicateFinderModuleTests {
 
         var module = DuplicateFinderModule()
         module.searchPaths = [tempDir]
-        module.userRules = UserProtectionRules(
+        let rules = UserProtectionRules(
             ignoreContents: rejected.path,
             protectContents: "",
             homeURL: tempDir
         )
+        module.rules = { rules }
 
         let scanner = module
         let items = try await ScanDiagnostics.collect { try await scanner.scan() }
 
         #expect(items.count == 1)
+    }
+
+    @Test(arguments: ["ignored/keep", "ignored/*/*.bin"])
+    func exceptionsInsideIgnoredFoldersAreStillScanned(exception: String) async throws {
+        for folder in ["ignored/keep", "ignored/other"] {
+            try FileManager.default.createDirectory(
+                at: tempDir.appending(path: folder), withIntermediateDirectories: true)
+        }
+        try write(Data(count: 16_384), "ignored/keep/a.bin")
+        try write(Data(count: 16_384), "ignored/keep/b.bin")
+        try write(Data(count: 16_384), "ignored/other/c.txt")
+        try write(Data(count: 16_384), "ignored/other/d.txt")
+
+        var module = DuplicateFinderModule()
+        module.searchPaths = [tempDir]
+        let rules = UserProtectionRules(
+            ignoreContents: "\(tempDir.path)/ignored\n!\(tempDir.path)/\(exception)",
+            protectContents: "",
+            homeURL: tempDir
+        )
+        module.rules = { rules }
+
+        let items = try await module.scan()
+
+        #expect(items.count == 1)
+        #expect(items.allSatisfy { $0.path.pathExtension == "bin" })
     }
 
     // MARK: - Parallel dispatch across size-groups

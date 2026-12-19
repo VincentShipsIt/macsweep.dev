@@ -8,9 +8,8 @@ struct DuplicateFinderModule: ScanModule {
     let description = "Find and remove duplicate files to free space"
     let icon = "doc.on.doc"
 
-    /// Injection seam for deterministic rule tests; production loads the same
-    /// home-directory files as every other SafetyChecker consumer.
-    var userRules: UserProtectionRules = .load()
+    /// Read when a scan starts, so a long-lived module sees rules added since.
+    var rules: @Sendable () -> UserProtectionRules = { .load() }
 
     var searchPaths: [URL] = [
         FileManager.default.homeDirectoryForCurrentUser
@@ -114,7 +113,7 @@ struct DuplicateFinderModule: ScanModule {
         ) else { return }
 
         // Hoisted out of the hot per-file loop (SafetyChecker is stateless).
-        let checker = SafetyChecker(userRules: userRules)
+        let checker = SafetyChecker(userRules: rules())
         var iterations = 0
         while let url = enumerator.nextObject() as? URL {
             // Whole-home enumeration can run for minutes; without this check a
@@ -126,7 +125,7 @@ struct DuplicateFinderModule: ScanModule {
 
                 // Skip rejected folders whole. Otherwise the files in their
                 // `node_modules` pass the check on that name alone and get offered.
-                if values.isDirectory == true, !checker.validateForScan(url, moduleID: id).isSafe {
+                if values.isDirectory == true, checker.rejectsWholeFolder(url, moduleID: id) {
                     enumerator.skipDescendants()
                     continue
                 }

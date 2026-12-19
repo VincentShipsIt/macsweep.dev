@@ -190,6 +190,13 @@ struct UserProtectionRules: Sendable {
             return normalizedPath == normalizedPattern
                 || normalizedPath.hasPrefix(normalizedPattern + "/")
         }
+
+        /// Errs towards true: a glob counts when the text before its first wildcard fits.
+        func mayMatchInside(_ normalizedFolder: String) -> Bool {
+            let folder = normalizedFolder + "/"
+            let fixedStart = normalizedPattern.prefix { $0 != "*" && $0 != "?" }
+            return fixedStart.hasPrefix(folder) || (regex != nil && folder.hasPrefix(fixedStart))
+        }
     }
 
     static let ignoreFilename = ".macsweepignore"
@@ -258,6 +265,14 @@ struct UserProtectionRules: Sendable {
             return .loadFailed(reason: loadFailureReason)
         }
         return .none
+    }
+
+    /// Whether an exception after the ignore rule that hides `folder` may match below it.
+    func mayAllowInsideIgnoredFolder(_ folder: String) -> Bool {
+        let normalizedFolder = SafetyChecker.caseNormalized(URL(fileURLWithPath: folder).standardized.path)
+        guard let ignoring = ignoreRules.lastIndex(where: { !$0.isException && $0.matches(normalizedFolder) })
+        else { return false }
+        return ignoreRules[ignoring...].contains { $0.isException && $0.mayMatchInside(normalizedFolder) }
     }
 
     private func blockingPattern(in rules: [Rule], for normalizedPath: String) -> String? {

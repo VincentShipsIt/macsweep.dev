@@ -8,9 +8,8 @@ struct LargeFilesModule: ScanModule {
     let description = "Find large files and folders over the size threshold"
     let icon = "doc.badge.ellipsis"
 
-    /// Injection seam for deterministic rule tests; production loads the same
-    /// home-directory files as every other SafetyChecker consumer.
-    var userRules: UserProtectionRules = .load()
+    /// Read when a scan starts, so a long-lived module sees rules added since.
+    var rules: @Sendable () -> UserProtectionRules = { .load() }
 
     enum ScanKind: String, CaseIterable {
         case files = "Files"
@@ -88,7 +87,7 @@ struct LargeFilesModule: ScanModule {
         ]
 
         for searchPath in searchPaths {
-            let checker = SafetyChecker(userRules: userRules)
+            let checker = SafetyChecker(userRules: rules())
             // Size every directory under `searchPath` in a SINGLE enumeration,
             // instead of re-walking each subtree via DiskAnalyzer.directorySize at
             // every ancestor level (the old O(files × depth) hot path: a file N
@@ -127,7 +126,7 @@ struct LargeFilesModule: ScanModule {
                     guard values.isSymbolicLink == false else { continue }
 
                     guard checker.validateForScan(url, moduleID: id).isSafe else {
-                        if values.isDirectory == true {
+                        if values.isDirectory == true, checker.rejectsWholeFolder(url, moduleID: id) {
                             enumerator.skipDescendants()
                         }
                         continue
@@ -266,7 +265,7 @@ struct LargeFilesModule: ScanModule {
             if values.isDirectory == true {
                 // The result pass never enters a top-level folder the safety check
                 // rejects, so nothing would read the totals from inside it.
-                if !relativePath.contains("/"), !checker.validateForScan(fileURL, moduleID: id).isSafe {
+                if !relativePath.contains("/"), checker.rejectsWholeFolder(fileURL, moduleID: id) {
                     enumerator.skipDescendants()
                 }
                 return true
