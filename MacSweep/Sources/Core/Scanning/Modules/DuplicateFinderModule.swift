@@ -8,6 +8,9 @@ struct DuplicateFinderModule: ScanModule {
     let description = "Find and remove duplicate files to free space"
     let icon = "doc.on.doc"
 
+    /// Read when a scan starts, so a long-lived module sees rules added since.
+    var rules: @Sendable () -> UserProtectionRules = { .load() }
+
     var searchPaths: [URL] = [
         FileManager.default.homeDirectoryForCurrentUser
     ]
@@ -110,7 +113,7 @@ struct DuplicateFinderModule: ScanModule {
         ) else { return }
 
         // Hoisted out of the hot per-file loop (SafetyChecker is stateless).
-        let checker = SafetyChecker()
+        let checker = SafetyChecker(userRules: rules())
         var iterations = 0
         while let url = enumerator.nextObject() as? URL {
             // Whole-home enumeration can run for minutes; without this check a
@@ -119,6 +122,13 @@ struct DuplicateFinderModule: ScanModule {
             if iterations % 512 == 0 { try Task.checkCancellation() }
             do {
                 let values = try url.scanResourceValues(forKeys: resourceKeys)
+
+                // Skip rejected folders whole. Otherwise the files in their
+                // `node_modules` pass the check on that name alone and get offered.
+                if values.isDirectory == true, checker.rejectsWholeFolder(url, moduleID: id) {
+                    enumerator.skipDescendants()
+                    continue
+                }
 
                 // Skip directories and symlinks
                 guard values.isDirectory == false,

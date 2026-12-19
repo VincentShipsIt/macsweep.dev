@@ -189,7 +189,7 @@ final class LargeFilesModuleTests {
             protectContents: root.appending(path: "protected").path,
             homeURL: root
         )
-        module.userRules = rules
+        module.rules = { rules }
 
         let items = try await module.scan()
         let protected = try #require(items.first { $0.path.lastPathComponent == "protected" })
@@ -200,14 +200,68 @@ final class LargeFilesModuleTests {
         try write(tinyBytes, to: "container/keep.bin")
         try write(bigBytes, to: "container/ignored/junk.bin")
         var module = module(.folders)
-        module.userRules = UserProtectionRules(
+        let rules = UserProtectionRules(
             ignoreContents: root.appending(path: "container/ignored").path,
             protectContents: "",
             homeURL: root
         )
+        module.rules = { rules }
 
         let items = try await module.scan()
 
         #expect(items.isEmpty)
+    }
+
+    @Test func foldersThatCannotBeSurfacedAreNotWalkedForTheirSize() async throws {
+        try write(bigBytes, to: "visible/data.bin")
+        // Reading this folder fails, so a walk that enters its parent records an issue.
+        let unreadable = try makeDir("rejected/unreadable")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unreadable.path) }
+        var module = module(.both)
+        let rules = UserProtectionRules(
+            ignoreContents: root.appending(path: "rejected").path,
+            protectContents: "",
+            homeURL: root
+        )
+        module.rules = { rules }
+
+        let scanner = module
+        let items = try await ScanDiagnostics.collect { try await scanner.scan() }
+
+        #expect(names(items) == ["visible"])
+    }
+
+    @Test func exceptionsInsideIgnoredFoldersAreStillScanned() async throws {
+        try write(bigBytes, to: "ignored/keep/data.bin")
+        try write(bigBytes, to: "ignored/other/data.bin")
+        var module = module(.folders)
+        let ignored = root.appending(path: "ignored").path
+        let rules = UserProtectionRules(
+            ignoreContents: "\(ignored)\n!\(ignored)/keep",
+            protectContents: "",
+            homeURL: root
+        )
+        module.rules = { rules }
+
+        let items = try await module.scan()
+
+        #expect(names(items) == ["keep"])
+    }
+
+    @Test func oneLevelIgnoreKeepsAnEarlierExceptionForFilesBelow() async throws {
+        try write(bigBytes, to: "ignored/keep/data.bin")
+        try write(bigBytes, to: "ignored/other/data.txt")
+        var module = module(.files)
+        let rules = UserProtectionRules(
+            ignoreContents: "ignored\n!ignored/keep\nignored/*",
+            protectContents: "",
+            homeURL: root
+        )
+        module.rules = { rules }
+
+        let items = try await module.scan()
+
+        #expect(names(items) == ["data.bin"])
     }
 }

@@ -64,7 +64,6 @@ final class AppState: ObservableObject {
 
     // MARK: - Engines
     let scanEngine: ScanEngine
-    let safetyChecker = SafetyChecker()
     let assistant: AssistantCoordinator
     /// One process sampler shared by Dashboard, Optimization, and menu-bar detail
     /// panels so concurrent surfaces don't each spawn a 5s `ps` loop.

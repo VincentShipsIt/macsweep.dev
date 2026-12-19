@@ -132,7 +132,8 @@ actor ScanEngine {
     }
 
     private var modules: [any ScanModule] = []
-    private let safetyChecker = SafetyChecker()
+    /// Read for every scan and cleanup, so a long-lived engine respects rules added since.
+    private let rules: @Sendable () -> UserProtectionRules
     private let deletionGuard: DeletionGuard
     private let cleanupHistoryStore: CleanupHistoryStore
     private static let cleanupPriority: [String] = [
@@ -161,8 +162,10 @@ actor ScanEngine {
         // Default to the user-configured cap (Settings → Safety) so every
         // feature that constructs a fresh engine picks the setting up.
         deletionGuard: DeletionGuard = .fromPreferences(),
-        cleanupHistoryStore: CleanupHistoryStore = .shared
+        cleanupHistoryStore: CleanupHistoryStore = .shared,
+        rules: @escaping @Sendable () -> UserProtectionRules = { .load() }
     ) {
+        self.rules = rules
         self.modules = modules ?? Self.defaultModules()
         self.deletionGuard = deletionGuard
         self.cleanupHistoryStore = cleanupHistoryStore
@@ -234,7 +237,8 @@ actor ScanEngine {
     }
 
     nonisolated private func reviewed(_ items: [CleanupItem], moduleID: String) -> [CleanupItem] {
-        items.compactMap { item in
+        let safetyChecker = SafetyChecker(userRules: rules())
+        return items.compactMap { item in
             guard safetyChecker.validateForScan(item, moduleID: moduleID).isSafe else { return nil }
             return item.markingCleanupReview(
                 reason: safetyChecker.validateForCleanup(item, moduleID: moduleID).reason)
@@ -379,6 +383,7 @@ actor ScanEngine {
     func cleanKeepingPartialResult(
         items: [CleanupItem], dryRun: Bool, confirmedLargeDeletion: Bool
     ) async throws -> CleanupResult {
+        let safetyChecker = SafetyChecker(userRules: rules())
         let safeIDs = Set(items.filter { safetyChecker.validateForCleanup($0, moduleID: $0.module).isSafe }.map(\.id))
         let items = items.filter { safeIDs.contains($0.id) }.withoutOverlappingTargets()
             + items.filter { !safeIDs.contains($0.id) }
@@ -386,7 +391,8 @@ actor ScanEngine {
             return try await performClean(
                 items: items,
                 dryRun: true,
-                confirmedLargeDeletion: confirmedLargeDeletion
+                confirmedLargeDeletion: confirmedLargeDeletion,
+                safetyChecker: safetyChecker
             ).accounting(for: items)
         }
 
@@ -395,7 +401,8 @@ actor ScanEngine {
             let result = try await performClean(
                 items: items,
                 dryRun: false,
-                confirmedLargeDeletion: confirmedLargeDeletion
+                confirmedLargeDeletion: confirmedLargeDeletion,
+                safetyChecker: safetyChecker
             ).accounting(for: items, observations: CleanupAccounting.observations(since: snapshots))
             if let firstError = result.errors.first {
                 let count = result.errors.count
@@ -452,7 +459,8 @@ actor ScanEngine {
     private func performClean(
         items: [CleanupItem],
         dryRun: Bool,
-        confirmedLargeDeletion: Bool
+        confirmedLargeDeletion: Bool,
+        safetyChecker: SafetyChecker
     ) async throws -> CleanupResult {
         var progress = CleanupProgress()
         let groupedItems = Dictionary(grouping: items, by: \.module)

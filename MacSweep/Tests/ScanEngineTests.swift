@@ -695,4 +695,29 @@ struct ScanEngineTests {
             #expect(partial.items.first?.cleanupReviewReason != nil)
         }
     }
+
+    @Test func protectionRulesAddedAfterTheEngineStartsBlockCleanup() async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "engine-rules-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let ruleFile = home.appending(path: "rules")
+        let recorder = CleanupRecorder()
+        let engine = ScanEngine(
+            modules: [TestModule(id: "alpha", name: "Alpha", description: "Alpha", recorder: recorder)],
+            rules: {
+                let contents = (try? String(contentsOf: ruleFile, encoding: .utf8)) ?? ""
+                return UserProtectionRules(ignoreContents: "", protectContents: contents, homeURL: home)
+            }
+        )
+        let item = CleanupItem(
+            id: UUID(), path: home.appending(path: "keep.tmp"), size: 512, type: .file,
+            module: "alpha", moduleName: "Alpha")
+
+        _ = try await engine.clean(items: [item], dryRun: true)
+        #expect(await recorder.cleanupOrder().count == 1)
+
+        try item.path.path.write(to: ruleFile, atomically: true, encoding: .utf8)
+        _ = try? await engine.clean(items: [item], dryRun: true)
+        #expect(await recorder.cleanupOrder().count == 1)
+    }
 }

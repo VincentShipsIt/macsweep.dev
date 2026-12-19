@@ -72,6 +72,14 @@ struct SafetyChecker: Sendable {
         validate(url, context: .scan(moduleID: moduleID, itemType: nil))
     }
 
+    /// Whether a scan can skip `folder` without entering it. False when only an ignore rule
+    /// rejects the folder and a later `!` rule may allow something inside it.
+    func rejectsWholeFolder(_ folder: URL, moduleID: String? = nil) -> Bool {
+        guard !validateForScan(folder, moduleID: moduleID).isSafe else { return false }
+        guard userRules.mayAllowInsideIgnoredFolder(Self.realParentPath(folder)) else { return true }
+        return !SafetyChecker(userRules: .empty).validateForScan(folder, moduleID: moduleID).isSafe
+    }
+
     /// Validate a complete finding while preserving the distinction between a
     /// filesystem target and a closed, non-filesystem action. Action validation
     /// never consults or relaxes protected-path rules because there is no path to

@@ -361,9 +361,8 @@ struct ShredderView: View {
         var failedSelections: [URL] = []
 
         let fileCount = droppedFiles.count
-        // Use the shared instance AppState already holds rather than building a
-        // second one — one SafetyChecker, one place, no dead injection point.
-        let safety = appState.safetyChecker
+        // Built per run so it includes protection rules added since launch.
+        let safety = SafetyChecker()
 
         for (index, url) in droppedFiles.enumerated() {
             await MainActor.run {
