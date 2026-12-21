@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agent passes that use Codex now run without its file and shell tools, so they
   see only the paths and sizes MacSweep sends. They also ignore your Codex
   configuration file.
+- Fixed MacSweep sometimes starting without its main window after a crash or
+  force quit.
+- Fixed notifications not opening MacSweep's window when the menu bar icon is
+  hidden.
 
 ## [1.2.0] - 2026-10-25
 

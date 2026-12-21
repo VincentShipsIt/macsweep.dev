@@ -19,6 +19,7 @@ struct MacSweepApp: App {
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage(MenuBarPreferences.iconVisibleKey) private var showMenuBarIcon = true
     @State private var showingOnboarding = false
+    @Environment(\.openWindow) private var openWindow
     private let appUpdater = AppUpdater()
 
     /// App-global run-once guard for lifecycle side effects.
@@ -26,6 +27,8 @@ struct MacSweepApp: App {
     private static let mainWindowLaunchSize = CGSize(width: 1040, height: 800)
 
     var body: some Scene {
+        let _ = AppDelegate.openMainWindowScene = { openWindow(id: "main") }
+
         Window("MacSweep", id: "main") {
             mainWindowContent
         }
@@ -45,7 +48,7 @@ struct MacSweepApp: App {
             MenuBarView(monitor: appDelegate.appState.systemMonitor)
                 .environmentObject(appDelegate.appState)
         } label: {
-            MacSweepMenuBarLabel()
+            Label("MacSweep", image: "MenuBarIcon")
         }
         .menuBarExtraStyle(.window)
 
@@ -162,19 +165,6 @@ private struct MacSweepCommands: Commands {
             }
             .keyboardShortcut("3", modifiers: .command)
         }
-    }
-}
-
-private struct MacSweepMenuBarLabel: View {
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Label("MacSweep", image: "MenuBarIcon")
-            .onReceive(NotificationCenter.default.publisher(for: AppDelegate.openMainWindowRequest)) { _ in
-                AppDelegate.openMainWindowIfNeeded {
-                    openWindow(id: "main")
-                }
-            }
     }
 }
 
