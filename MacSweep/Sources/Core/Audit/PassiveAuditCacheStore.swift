@@ -43,7 +43,8 @@ public struct PassiveAuditCacheStore: Sendable {
             guard snapshot.schemaVersion == PassiveAuditSnapshot.currentSchemaVersion else {
                 return nil
             }
-            return snapshot
+            // Earlier versions could save a summary whose totals no longer match the items.
+            return snapshot.replacing(candidates: snapshot.candidates, warnings: snapshot.warnings)
         } catch {
             Log.scanError("Failed to read passive audit cache at \(fileURL.path): \(error.localizedDescription)")
             return nil

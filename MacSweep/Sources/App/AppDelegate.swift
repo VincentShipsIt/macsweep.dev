@@ -63,6 +63,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         appState.loadNewerCachedAudit()
     }
 
+    /// SwiftUI quits the app with its main window by default. MacSweep stays in
+    /// the menu bar instead, unless its icon is hidden: then nothing would show
+    /// that it is still running.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !MenuBarPreferences.isIconVisible()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if let observer = windowObserver {
             NotificationCenter.default.removeObserver(observer)

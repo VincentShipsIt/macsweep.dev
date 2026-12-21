@@ -38,6 +38,8 @@ struct AgentCleanupRequestsSection: View {
     private func row(for plan: AgentCleanupPlan) -> some View {
         let isPreparing = appState.preparingAgentCleanupID == plan.id
         let modules = Array(Set(plan.items.map(\.moduleName))).sorted().joined(separator: ", ")
+        // To the second, so identical requests can be told apart.
+        let requested = "Requested \((plan.requestedAt ?? plan.createdAt).formatted(date: .abbreviated, time: .standard))"
         return HStack(spacing: 12) {
             DashboardRowIcon(systemName: "bubble.left.and.text.bubble.right", tint: MacSweepTheme.accent)
 
@@ -48,6 +50,9 @@ struct AgentCleanupRequestsSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+                Text(requested)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if let reason = plan.reason {
                     Text(verbatim: "The agent says: “\(reason)”")
                         .font(.caption)
@@ -65,7 +70,9 @@ struct AgentCleanupRequestsSection: View {
                     .foregroundStyle(.secondary)
             } else {
                 Button("Decline") { appState.declineAgentCleanup(plan) }
+                    .accessibilityHint(requested)
                 Button("Review…") { onReview(plan) }
+                    .accessibilityHint(requested)
                     .buttonStyle(.borderedProminent)
             }
         }

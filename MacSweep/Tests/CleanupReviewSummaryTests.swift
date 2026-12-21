@@ -22,6 +22,22 @@ struct CleanupReviewSummaryTests {
         #expect(!summary.exceedsConfirmationThreshold)
     }
 
+    @Test func givesEachScannedItemItsSize() {
+        let file = item(path: "/tmp/build", size: 700, module: "Developer Tools")
+        let extra = URL(fileURLWithPath: "/tmp/worktree")
+        let summary = CleanupReviewSummary(items: [file], additionalPaths: [extra])
+        #expect(summary.pathSizes[file.path] == 700)
+        #expect(summary.pathSizes[extra] == nil)
+    }
+
+    @Test func resultCountsItemsSetAsideBeforeConfirming() {
+        let result = CleanupResult(itemsProcessed: 3, bytesFreed: 30, errors: [])
+        #expect(result.skippedCount(requested: 3) == 0)
+        #expect(result.skippedCount(requested: 3, skippedBeforehand: 1) == 1)
+        #expect(result.skippedCount(requested: 5, skippedBeforehand: 1) == 3)
+        #expect(result.skippedCount(requested: 2, skippedBeforehand: 1) == 1)
+    }
+
     @Test func includesNonFilesystemWorkAndSurfacesLargeSelection() {
         let file = item(path: "/tmp/build", size: 700, module: "Developer Tools")
 

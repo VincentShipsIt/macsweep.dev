@@ -1,3 +1,5 @@
+import Foundation
+
 /// Stable `UserDefaults` keys used by the app's menu-bar surfaces.
 ///
 /// These models live in MacSweepCore so their persisted contract and display
@@ -7,6 +9,11 @@ enum MenuBarPreferences {
     /// Defaults key backing Settings → General → "Show menu bar icon";
     /// consumed by the `MenuBarExtra(isInserted:)` binding in `MacSweepApp`.
     static let iconVisibleKey = "showMenuBarIcon"
+
+    /// The icon shows until someone turns it off.
+    static func isIconVisible(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: iconVisibleKey) == nil || defaults.bool(forKey: iconVisibleKey)
+    }
 }
 
 enum CompanionToolbarPreferences {

@@ -116,6 +116,7 @@ struct AuditQueueView: View {
             items: agentReview?.items ?? [],
             disposition: .forItems(agentReview?.items ?? []),
             note: agentReviewNote,
+            alreadySkipped: agentReview?.skipped.count ?? 0,
             onConfirm: {
                 guard let agentReview else { return nil }
                 return await appState.approveAgentCleanup(agentReview)
