@@ -67,14 +67,29 @@ struct PassiveAuditTests {
                 path: path, title: path, detail: "", category: "Test", sizeBytes: size,
                 tier: .readyToClean, origin: .deterministic, moduleID: "system-cache")
         }
-        // The provider is set even when an agent ran without returning a summary.
-        for provider in [nil, "Claude CLI"] {
-            let snapshot = PassiveAuditSnapshot(
+        let snapshot = PassiveAuditSnapshot(
+            machineName: "Test-Mac",
+            agentSummary: PassiveAuditSnapshot.deterministicSummary(for: candidates), candidates: candidates)
+        let after = snapshot.removing(paths: ["/tmp/a"])
+        #expect(after.agentSummary == "\(Int64(2_000_000).formattedFileSize) ready to clean safely.")
+        #expect(after.removing(paths: ["/tmp/b"]).agentSummary?.hasPrefix("Your Mac looks clean") == true)
+    }
+
+    /// Earlier versions saved totals that no longer matched the items beside them.
+    @Test func loadingRepairsAnOutdatedSummaryButKeepsAnAgentsWords() throws {
+        let tempDir = try TempTestDirectory(prefix: "macsweep-summary")
+        let store = PassiveAuditCacheStore(fileURL: tempDir.url.appending(path: "audit-cache.json"))
+        let candidate = AuditCandidate(
+            path: "/tmp/a", title: "a", detail: "", category: "Test", sizeBytes: 2_000_000,
+            tier: .readyToClean, origin: .deterministic, moduleID: "system-cache")
+        for (provider, expected) in [
+            (nil, "\(Int64(2_000_000).formattedFileSize) ready to clean safely."),
+            ("Claude CLI", "9 GB ready to clean safely.")
+        ] {
+            try store.save(PassiveAuditSnapshot(
                 machineName: "Test-Mac", agentProvider: provider,
-                agentSummary: PassiveAuditSnapshot.deterministicSummary(for: candidates), candidates: candidates)
-            let after = snapshot.removing(paths: ["/tmp/a"])
-            #expect(after.agentSummary == "\(Int64(2_000_000).formattedFileSize) ready to clean safely.")
-            #expect(after.removing(paths: ["/tmp/b"]).agentSummary?.hasPrefix("Your Mac looks clean") == true)
+                agentSummary: "9 GB ready to clean safely.", candidates: [candidate]))
+            #expect(store.load()?.agentSummary == expected)
         }
     }
 

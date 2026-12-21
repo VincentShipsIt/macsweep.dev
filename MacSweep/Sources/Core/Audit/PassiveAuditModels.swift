@@ -245,9 +245,6 @@ public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
     /// MacSweep's own summary holds totals, so it is written again for the new
     /// candidates. An agent's summary describes its own audit and stays as is.
     func replacing(candidates: [AuditCandidate], warnings: [String]) -> PassiveAuditSnapshot {
-        let summary = agentSummary == Self.deterministicSummary(for: self.candidates)
-            ? Self.deterministicSummary(for: candidates)
-            : agentSummary
         return PassiveAuditSnapshot(
             schemaVersion: schemaVersion,
             generatedAt: generatedAt,
@@ -255,7 +252,7 @@ public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
             diskTotalBytes: diskTotalBytes,
             diskFreeBytes: diskFreeBytes,
             agentProvider: agentProvider,
-            agentSummary: summary,
+            agentSummary: agentProvider == nil ? Self.deterministicSummary(for: candidates) : agentSummary,
             candidates: candidates,
             warnings: warnings,
             durationSeconds: durationSeconds
