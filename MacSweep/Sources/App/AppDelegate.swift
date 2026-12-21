@@ -8,7 +8,9 @@ import AppKit
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     static let mainWindowIdentifier = NSUserInterfaceItemIdentifier("dev.macsweep.main-window")
-    static let openMainWindowRequest = Notification.Name("dev.macsweep.open-main-window")
+    /// Opens the SwiftUI main window. Set by `MacSweepApp`, so AppKit callers
+    /// don't depend on the menu bar icon, which people can hide.
+    static var openMainWindowScene: (() -> Void)?
     private static let sharedAppState = AppState()
 
     private var windowObserver: Any?
@@ -38,6 +40,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        openMissingMainWindowAtLaunch()
+    }
+
+    /// After a crash or force quit, macOS can report saved windows to restore.
+    /// The main window opts out of restoration, so SwiftUI sometimes opens
+    /// nothing at all. Ask for the window until it exists; asking for a window
+    /// that is already open only focuses it.
+    private func openMissingMainWindowAtLaunch() {
+        Task { @MainActor in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !NSApplication.shared.windows.contains(where: Self.isMainWindow) else { return }
+                Self.openMainWindowScene?()
+            }
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -114,16 +131,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Focus the existing main window or ask the SwiftUI scene to create it.
-    /// AppKit-only callers (for example notification delivery) use the
-    /// notification bridge hosted by the always-present menu-bar label.
-    static func openMainWindowIfNeeded(openWindow: (() -> Void)? = nil) {
+    static func openMainWindowIfNeeded() {
         guard !focusMainWindow() else { return }
 
-        if let openWindow {
-            openWindow()
-        } else {
-            NotificationCenter.default.post(name: openMainWindowRequest, object: nil)
-        }
+        openMainWindowScene?()
 
         guard !focusMainWindow() else { return }
 

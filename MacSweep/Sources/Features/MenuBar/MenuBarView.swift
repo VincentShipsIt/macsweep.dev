@@ -4,7 +4,6 @@ import AppKit
 /// Menu bar dropdown view with system stats and quick actions
 struct MenuBarView: View {
     @EnvironmentObject var appState: AppState
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expandedWidget: WidgetType?
     @State private var menuWindow: NSWindow?
@@ -381,9 +380,7 @@ struct MenuBarView: View {
     }
 
     private func openMainWindow() {
-        AppDelegate.openMainWindowIfNeeded {
-            openWindow(id: "main")
-        }
+        AppDelegate.openMainWindowIfNeeded()
     }
 
     private func quitApplication() {
