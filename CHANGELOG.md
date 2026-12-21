@@ -297,7 +297,8 @@ Initial public release — a CLI-first native macOS system cleaner.
 - **Homebrew distribution** — build-from-source formula, no Apple Developer account
   or code signing required.
 
-[Unreleased]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.1.4...v1.2.0
 [1.0.8]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.7...v1.0.8
 [1.0.6]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.5...v1.0.6

@@ -97,13 +97,16 @@ jobs:
           # /archive/refs/tags/ and .tar.gz (format-agnostic), then the 64-hex sha256.
           sed -i -E "s#(/archive/refs/tags/)[^\"]*(\.tar\.gz)#\1${TAG}\2#" "$F"
           sed -i -E "s#^([[:space:]]*sha256 )\"[0-9a-f]{64}\"#\1\"${SHA256}\"#" "$F"
+          # A bare symbol means "this version or later". Keep it at the deployment target.
+          sed -i -E "s|^([[:space:]]*)depends_on macos: .*|\1depends_on macos: :sequoia # macOS 15+ (matches Package.swift .macOS(.v15))|" "$F"
 
-          echo "----- updated formula (url + sha256) -----"
-          grep -E '^\s*(url|sha256) ' "$F"
+          echo "----- updated formula (url + sha256 + macOS) -----"
+          grep -E '^\s*(url|sha256|depends_on) ' "$F"
 
           # Fail loudly if either bump didn't take (e.g. the formula's shape changed).
           grep -q "/archive/refs/tags/${TAG}.tar.gz" "$F" || { echo "::error::url was not updated to ${TAG}"; exit 1; }
           grep -q "sha256 \"${SHA256}\"" "$F" || { echo "::error::sha256 was not updated"; exit 1; }
+          grep -q '^[[:space:]]*depends_on macos: :sequoia' "$F" || { echo "::error::minimum macOS was not updated"; exit 1; }
 
       - name: Create or bump cask
         env:
@@ -130,7 +133,7 @@ jobs:
             auto_updates true
 
             depends_on formula: "vincentshipsit/tap/macsweep"
-            depends_on macos: :tahoe
+            depends_on macos: :sequoia
 
             app "MacSweep.app"
             binary "#{HOMEBREW_PREFIX}/opt/macsweep/bin/macsweep", target: "macsweep"

@@ -11,10 +11,11 @@ name: Nightly App Channel
 #     stable feed (releases/latest/download/appcast.xml), the Homebrew cask,
 #     and the landing-page DMG are untouched.
 #   - Versions are stamped in CI only (never committed): marketing version
-#     `X.Y.Z-nightly.YYYYMMDD` and Sparkle build `X.Y.Z.YYYYMMDDHHMM`, both on
-#     top of master's MacSweepVersion.swift base. The build number sorts above
-#     the stable X.Y.Z it derives from and below the next stable release, so
-#     channel switches behave sanely in both directions.
+#     `X.Y.Z-nightly.YYYYMMDD` from master's MacSweepVersion.swift, and Sparkle
+#     build `A.B.C.YYYYMMDDHHMM` from the latest published stable release. The
+#     build number sorts above that release and below the next one, even when
+#     master's version is bumped before the next release is tagged, so channel
+#     switches behave sanely in both directions.
 #   - Skips entirely when master hasn't moved since the last nightly.
 #
 # Signing runs in the `nightly` environment: same secrets/variables as
@@ -154,6 +155,8 @@ jobs:
       # committed). The pbxproj values are quoted because the marketing version
       # contains a dash, which OpenStep plists cannot carry unquoted.
       - name: Stamp nightly version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           BASE="$(grep 'static let current' MacSweep/Sources/Core/MacSweepVersion.swift | head -1 | sed 's/.*"\(.*\)".*/\1/')"
@@ -162,7 +165,13 @@ jobs:
             exit 1
           }
           NIGHTLY_VERSION="${BASE}-nightly.$(date -u +%Y%m%d)"
-          NIGHTLY_BUILD="${BASE}.$(date -u +%Y%m%d%H%M)"
+          STABLE="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name')"
+          STABLE="${STABLE#v}"
+          [[ "$STABLE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Latest stable release is not X.Y.Z: '$STABLE'"
+            exit 1
+          }
+          NIGHTLY_BUILD="${STABLE}.$(date -u +%Y%m%d%H%M)"
 
           PBXPROJ="MacSweep/MacSweep.xcodeproj/project.pbxproj"
           sed -i '' "s/MARKETING_VERSION = .*;/MARKETING_VERSION = \"${NIGHTLY_VERSION}\";/" "$PBXPROJ"
@@ -172,7 +181,7 @@ jobs:
 
           echo "NIGHTLY_VERSION=$NIGHTLY_VERSION" >> "$GITHUB_ENV"
           echo "NIGHTLY_BUILD=$NIGHTLY_BUILD" >> "$GITHUB_ENV"
-          echo "stamped $NIGHTLY_VERSION (build $NIGHTLY_BUILD) from base $BASE"
+          echo "stamped $NIGHTLY_VERSION (build $NIGHTLY_BUILD) from base $BASE, stable $STABLE"
 
       - name: Archive and export Developer ID app
         run: |
