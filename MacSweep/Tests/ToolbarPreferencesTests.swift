@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MacSweepCore
 
@@ -10,6 +11,17 @@ struct ToolbarPreferencesTests {
 
     @Test func preservesMenuBarVisibilityKey() {
         #expect(MenuBarPreferences.iconVisibleKey == "showMenuBarIcon")
+    }
+
+    @Test func menuBarIconShowsUntilTurnedOff() throws {
+        let suite = "ToolbarPreferencesTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(MenuBarPreferences.isIconVisible(in: defaults))
+        defaults.set(false, forKey: MenuBarPreferences.iconVisibleKey)
+        #expect(!MenuBarPreferences.isIconVisible(in: defaults))
+        defaults.set(true, forKey: MenuBarPreferences.iconVisibleKey)
+        #expect(MenuBarPreferences.isIconVisible(in: defaults))
     }
 
     @Test func preservesEveryCompanionCardContract() throws {

@@ -5,7 +5,9 @@ extension View {
     /// The async operation must return a factual `CleanupResult` for the
     /// completed operation. Pass nil for `additionalBytes` when no trustworthy
     /// estimate exists. Returning nil dismisses the sheet and leaves the page's
-    /// existing error surface responsible for the failure message.
+    /// existing error surface responsible for the failure message. Pass
+    /// `alreadySkipped` for items left out before the review, so the result
+    /// counts them too.
     func cleanupReview(
         isPresented: Binding<Bool>,
         items: [CleanupItem],
@@ -15,6 +17,7 @@ extension View {
         additionalBytes: Int64? = 0,
         additionalModules: [String] = [],
         additionalPaths: [URL] = [],
+        alreadySkipped: Int = 0,
         onConfirm: @escaping () async -> CleanupResult?
     ) -> some View {
         modifier(CleanupReviewModifier(
@@ -26,6 +29,7 @@ extension View {
             additionalBytes: additionalBytes,
             additionalModules: additionalModules,
             additionalPaths: additionalPaths,
+            alreadySkipped: alreadySkipped,
             onConfirm: onConfirm
         ))
     }
@@ -51,6 +55,7 @@ struct CleanupReviewModifier: ViewModifier {
     let additionalBytes: Int64?
     let additionalModules: [String]
     let additionalPaths: [URL]
+    let alreadySkipped: Int
     let onConfirm: () async -> CleanupResult?
 
     @State private var isRunning = false
@@ -67,6 +72,7 @@ struct CleanupReviewModifier: ViewModifier {
                 isRunning: isRunning,
                 result: result,
                 requestedCount: requestedCount,
+                alreadySkipped: alreadySkipped,
                 showsSpaceMetric: !items.isEmpty || additionalBytes != nil,
                 onCancel: { isPresented = false },
                 onConfirm: runCleanup
@@ -122,6 +128,7 @@ private struct CleanupReviewSheet: View {
     let isRunning: Bool
     let result: CleanupResult?
     let requestedCount: Int
+    let alreadySkipped: Int
     let showsSpaceMetric: Bool
     let onCancel: () -> Void
     let onConfirm: () -> Void
@@ -207,11 +214,19 @@ private struct CleanupReviewSheet: View {
 
                     reviewSection("Paths") {
                         ForEach(summary.paths.prefix(12), id: \.self) { path in
-                            Text(path.path)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .lineLimit(2)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(path.path)
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                                    .lineLimit(2)
+                                Spacer()
+                                if let size = summary.pathSizes[path] {
+                                    Text(size.formattedFileSize)
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                }
+                            }
+                            .foregroundStyle(.secondary)
                         }
                         if summary.paths.count > 12 {
                             Text("and \(summary.paths.count - 12) more…")
@@ -247,7 +262,7 @@ private struct CleanupReviewSheet: View {
     }
 
     private func resultView(_ result: CleanupResult) -> some View {
-        let skipped = max(0, requestedCount - result.itemsProcessed - result.errors.count)
+        let skipped = result.skippedCount(requested: requestedCount, skippedBeforehand: alreadySkipped)
         return VStack(spacing: 20) {
             Spacer()
             Image(systemName: result.errors.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")

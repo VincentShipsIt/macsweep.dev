@@ -494,6 +494,12 @@ struct CleanupResult: Sendable {
         errors.failureSummaryMessage
     }
 
+    /// Items left alone: those set aside before the person confirmed, plus any
+    /// confirmed item that was neither processed nor reported as an error.
+    func skippedCount(requested: Int, skippedBeforehand: Int = 0) -> Int {
+        skippedBeforehand + max(0, requested - itemsProcessed - errors.count)
+    }
+
     init(
         itemsProcessed: Int,
         bytesFreed: Int64,
@@ -520,6 +526,8 @@ struct CleanupReviewSummary: Equatable, Sendable {
     let totalBytes: Int64
     let moduleCounts: [(name: String, count: Int)]
     let paths: [URL]
+    /// Sizes of the scanned items. Additional paths have none of their own.
+    let pathSizes: [URL: Int64]
     let exceedsConfirmationThreshold: Bool
 
     init(
@@ -550,6 +558,7 @@ struct CleanupReviewSummary: Equatable, Sendable {
         paths = (items.map(\.path) + additionalPaths).filter {
             seenPaths.insert($0).inserted
         }
+        pathSizes = Dictionary(items.map { ($0.path, $0.size) }, uniquingKeysWith: { first, _ in first })
         exceedsConfirmationThreshold = totalBytes > confirmationThreshold
     }
 
@@ -560,6 +569,7 @@ struct CleanupReviewSummary: Equatable, Sendable {
                 $0.name == $1.name && $0.count == $1.count
             }
             && lhs.paths == rhs.paths
+            && lhs.pathSizes == rhs.pathSizes
             && lhs.exceedsConfirmationThreshold == rhs.exceedsConfirmationThreshold
     }
 }

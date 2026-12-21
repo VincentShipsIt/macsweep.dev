@@ -58,6 +58,24 @@ struct PassiveAuditTests {
         #expect(afterRemove.readyCandidates.isEmpty)
         #expect(afterRemove.reviewCandidates.count == 1)
         #expect(store.load()?.candidates.count == 1)
+        #expect(afterRemove.agentSummary == "250 MB safe caches and 4 GB local models.", "an agent's words stay as written")
+    }
+
+    @Test func ownSummaryFollowsRemovedItems() {
+        let candidates = [("/tmp/a", Int64(1_000_000)), ("/tmp/b", 2_000_000)].map { path, size in
+            AuditCandidate(
+                path: path, title: path, detail: "", category: "Test", sizeBytes: size,
+                tier: .readyToClean, origin: .deterministic, moduleID: "system-cache")
+        }
+        // The provider is set even when an agent ran without returning a summary.
+        for provider in [nil, "Claude CLI"] {
+            let snapshot = PassiveAuditSnapshot(
+                machineName: "Test-Mac", agentProvider: provider,
+                agentSummary: PassiveAuditSnapshot.deterministicSummary(for: candidates), candidates: candidates)
+            let after = snapshot.removing(paths: ["/tmp/a"])
+            #expect(after.agentSummary == "\(Int64(2_000_000).formattedFileSize) ready to clean safely.")
+            #expect(after.removing(paths: ["/tmp/b"]).agentSummary?.hasPrefix("Your Mac looks clean") == true)
+        }
     }
 
     @Test func autonomousAuditorUsesObjectRootSchemaAndRejectsProtectedAndConversationPaths() async throws {

@@ -82,6 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   force quit.
 - Fixed notifications not opening MacSweep's window when the menu bar icon is
   hidden.
+- Fixed closing the main window quitting MacSweep, menu bar icon included. It now
+  keeps running in the menu bar, and quits only when that icon is turned off.
+- Fixed the cleanup result showing 0 skipped when the review had already set
+  items aside.
+- Fixed the Queue summary keeping old totals after a cleanup.
+- The cleanup review now shows each item's size, and waiting agent requests show
+  when they were made.
 
 ## [1.2.0] - 2026-10-25
 

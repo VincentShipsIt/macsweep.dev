@@ -242,18 +242,42 @@ public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
         return replacing(candidates: remaining, warnings: warnings)
     }
 
+    /// MacSweep's own summary holds totals, so it is written again for the new
+    /// candidates. An agent's summary describes its own audit and stays as is.
     func replacing(candidates: [AuditCandidate], warnings: [String]) -> PassiveAuditSnapshot {
-        PassiveAuditSnapshot(
+        let summary = agentSummary == Self.deterministicSummary(for: self.candidates)
+            ? Self.deterministicSummary(for: candidates)
+            : agentSummary
+        return PassiveAuditSnapshot(
             schemaVersion: schemaVersion,
             generatedAt: generatedAt,
             machineName: machineName,
             diskTotalBytes: diskTotalBytes,
             diskFreeBytes: diskFreeBytes,
             agentProvider: agentProvider,
-            agentSummary: agentSummary,
+            agentSummary: summary,
             candidates: candidates,
             warnings: warnings,
             durationSeconds: durationSeconds
         )
+    }
+
+    static func deterministicSummary(for candidates: [AuditCandidate]) -> String {
+        let totals = PassiveAuditSnapshot(machineName: "", candidates: candidates)
+        let environmentCount = totals.environmentCandidates.count
+        var parts: [String] = []
+        if totals.readyBytes > 0 {
+            parts.append("\(totals.readyBytes.formattedFileSize) ready to clean safely")
+        }
+        if totals.reviewBytes > 0 {
+            parts.append("\(totals.reviewBytes.formattedFileSize) queued for your review")
+        }
+        if environmentCount > 0 {
+            parts.append("\(environmentCount) environment check\(environmentCount == 1 ? "" : "s")")
+        }
+        guard !parts.isEmpty else {
+            return "Your Mac looks clean — no major caches, bloat, or environment warnings found."
+        }
+        return parts.joined(separator: " · ") + "."
     }
 }

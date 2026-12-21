@@ -231,21 +231,13 @@ public struct PassiveAuditService: Sendable {
         }
 
         let duration = max(0, Date().timeIntervalSince(startTime))
-        let readyTotal = sortedCandidates.filter { $0.tier == .readyToClean && $0.protectedReason == nil }.reduce(0) { $0 + $1.sizeBytes }
-        let reviewTotal = sortedCandidates.filter { $0.tier == .needsReview }.reduce(0) { $0 + $1.sizeBytes }
-        let summary = autonomous.agentSummary ?? Self.deterministicSummary(
-            readyBytes: readyTotal,
-            reviewBytes: reviewTotal,
-            environmentCount: sortedCandidates.filter { $0.tier == .environment }.count
-        )
-
         let snapshot = PassiveAuditSnapshot(
             generatedAt: Date(),
             machineName: Host.current().localizedName ?? "Mac",
             diskTotalBytes: resolvedDisk?.total,
             diskFreeBytes: resolvedDisk?.free,
             agentProvider: autonomous.agentProvider,
-            agentSummary: summary,
+            agentSummary: autonomous.agentSummary ?? PassiveAuditSnapshot.deterministicSummary(for: sortedCandidates),
             candidates: sortedCandidates,
             warnings: Array(NSOrderedSet(array: warnings)).compactMap { $0 as? String },
             durationSeconds: duration
@@ -361,23 +353,6 @@ public struct PassiveAuditService: Sendable {
             return "~/" + standardized.dropFirst(homePath.count + 1)
         }
         return standardized
-    }
-
-    private static func deterministicSummary(readyBytes: Int64, reviewBytes: Int64, environmentCount: Int) -> String {
-        if readyBytes == 0 && reviewBytes == 0 && environmentCount == 0 {
-            return "Your Mac looks clean — no major caches, bloat, or environment warnings found."
-        }
-        var parts: [String] = []
-        if readyBytes > 0 {
-            parts.append("\(readyBytes.formattedFileSize) ready to clean safely")
-        }
-        if reviewBytes > 0 {
-            parts.append("\(reviewBytes.formattedFileSize) queued for your review")
-        }
-        if environmentCount > 0 {
-            parts.append("\(environmentCount) environment check\(environmentCount == 1 ? "" : "s")")
-        }
-        return parts.joined(separator: " · ") + "."
     }
 
     private static func categoryName(for moduleID: String) -> String {
