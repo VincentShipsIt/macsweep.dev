@@ -4,7 +4,7 @@ name: Retry Runner Capacity
 # nothing about the code, so run those jobs again. Real failures are left alone.
 on:
   workflow_run:
-    workflows: [CI, Nightly, Nightly App Channel, Release]
+    workflows: [CI, Nightly, Nightly App Channel]
     types: [completed]
 
 permissions:
