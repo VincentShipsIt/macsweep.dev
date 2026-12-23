@@ -25,7 +25,9 @@ export default async function Macs() {
       <ul className="macs">
         {macs.map((mac) => (
           <li key={mac.id}>
-            <span><strong>{mac.name}</strong><br />Last seen {mac.lastSeenAt?.toISOString().slice(0, 16).replace("T", " ") ?? "never"} UTC</span>
+            <span><strong>{mac.name}</strong><br />{mac.lastSeenAt
+              ? `Last seen ${mac.lastSeenAt.toISOString().slice(0, 16).replace("T", " ")} UTC`
+              : <>Not connected yet. Run <code>macsweep helper run</code> in Terminal.</>}</span>
             <form action={unpair}><input type="hidden" name="macId" value={mac.id} /><button>Unpair</button></form>
           </li>
         ))}
