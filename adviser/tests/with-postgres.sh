@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command against a throwaway Postgres that listens only on a local socket.
 set -euo pipefail
+unset DATABASE_URL_UNPOOLED
 export LC_ALL=C
 DIR="$(mktemp -d /tmp/adviser-pg.XXXXXX)"
 trap 'pg_ctl -D "$DIR/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$DIR"' EXIT
