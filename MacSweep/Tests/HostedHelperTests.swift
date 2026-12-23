@@ -1,0 +1,229 @@
+import Foundation
+import Testing
+@testable import MacSweepCLIKit
+@testable import MacSweepCore
+
+/// Answers like the adviser and records every byte the Mac sends.
+private final class FakeAdviser: @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: [String] = []
+    private var failNextResult = false
+    private(set) var sent: [(path: String, body: String)] = []
+
+    func enqueue(_ json: String) { lock.withLock { queue.append(json) } }
+    func dropNextResult() { lock.withLock { failNextResult = true } }
+    var results: [String] { lock.withLock { sent.filter { $0.path.hasSuffix("/result") }.map(\.body) } }
+
+    var transport: HelperClient.Transport {
+        { [self] request in
+            let path = request.url!.path()
+            let answer: (Int, String) = try lock.withLock {
+                sent.append((path, String(decoding: request.httpBody ?? Data(), as: UTF8.self)))
+                if path.hasSuffix("/result"), failNextResult {
+                    failNextResult = false
+                    throw URLError(.networkConnectionLost)
+                }
+                switch path {
+                case "/api/helper/jobs/next": return queue.isEmpty ? (204, "") : (200, queue.removeFirst())
+                case "/api/auth/oauth2/token":
+                    return (200, #"{"access_token":"new","refresh_token":"rotated","expires_in":900}"#)
+                default: return (200, "{}")
+                }
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: answer.0, httpVersion: nil, headerFields: nil)!
+            return (Data(answer.1.utf8), response)
+        }
+    }
+}
+
+private final class MemoryCredentials: HelperCredentialStore, @unchecked Sendable {
+    var value: HelperCredential?
+    func load() -> HelperCredential? { value }
+    func save(_ credential: HelperCredential) { value = credential }
+    func delete() { value = nil }
+}
+
+private final class Fixture {
+    let root: TempTestDirectory
+    let folder: URL
+    let adviser = FakeAdviser()
+    let credentials = MemoryCredentials()
+    var helper = HostedHelper()
+
+    init() throws {
+        root = try TempTestDirectory(prefix: "SECRET-helper")
+        folder = root.url.appendingPathComponent("SECRET-files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (index, name) in ["SECRET-a", "SECRET-b", "SECRET-c"].enumerated() {
+            try Data(count: 100 * (index + 1)).write(to: folder.appendingPathComponent(name))
+        }
+        let engine = ScanEngine(
+            modules: [FolderCleanupModule(folder: folder)], cleanupHistoryStore: CleanupHistoryStore(inMemory: true)
+        )
+        credentials.value = HelperCredential(
+            server: URL(string: "https://adviser.test")!, macID: "mac", secret: "s",
+            accessToken: "t", refreshToken: "r", expiresAt: .distantFuture
+        )
+        helper.credentials = credentials
+        helper.transport = adviser.transport
+        helper.executor = AgentCleanupExecutor(
+            store: AgentCleanupPlanStore(directory: root.url.appendingPathComponent("plans")), engine: engine
+        )
+        helper.makePlan = { _, store in
+            try await MacSweepHeadlessService(engine: engine).createAgentCleanupPlan(
+                request: HeadlessSelectionRequest(moduleIDs: ["folder"], smartCare: false), store: store
+            )
+        }
+    }
+
+    var remaining: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+    }
+
+    func scan() async throws -> (job: UUID, report: HelperScanReport) {
+        let job = UUID()
+        adviser.enqueue(#"{"id":"\#(job)","kind":"scan","params":{}}"#)
+        #expect(try await helper.runOnce(approve: { _ in Issue.record("a scan must not ask"); return nil }))
+        let body = try #require(adviser.results.last)
+        return (job, try JSONDecoder().decode(HelperScanReport.self, from: Data(body.utf8)))
+    }
+
+    func requestCleanup(scan: UUID, _ findings: [String]) {
+        let ids = findings.map { "\"\($0)\"" }.joined(separator: ",")
+        adviser.enqueue(#"{"id":"\#(UUID())","kind":"cleanup","params":{"scanId":"\#(scan)","findingIds":[\#(ids)]}}"#)
+    }
+
+    func lastReceipt() throws -> HelperCleanupReceipt {
+        try JSONDecoder().decode(HelperCleanupReceipt.self, from: Data(try #require(adviser.results.last).utf8))
+    }
+}
+
+struct HostedHelperTests {
+    @Test func nothingSentNamesAFileOrFolder() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        #expect(report.findings.map(\.bytes) == [300, 200, 100])
+        fixture.requestCleanup(scan: job, report.findings.map(\.id))
+        _ = try await fixture.helper.runOnce(approve: { _ in true })
+        #expect(fixture.remaining.isEmpty)
+        for message in fixture.adviser.sent {
+            #expect(!message.body.contains("SECRET"))
+            #expect(!message.body.contains("/"))
+        }
+    }
+
+    @Test func approvalCleansOnlyTheChosenItemAndShowsItsRealPath() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[1].id])
+        _ = try await fixture.helper.runOnce(approve: { review in
+            #expect(review.items.map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["SECRET-b"])
+            return true
+        })
+        #expect(fixture.remaining == ["SECRET-a", "SECRET-c"])
+        let receipt = try fixture.lastReceipt()
+        #expect(receipt.outcome == .completed && receipt.removed == 1 && receipt.removedBytes == 200)
+    }
+
+    @Test(arguments: [(Optional(false), "declined"), (nil, "refused")])
+    func withoutAYesNothingIsRemoved(answer: Bool?, outcome: String) async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, report.findings.map(\.id))
+        _ = try await fixture.helper.runOnce(approve: { _ in answer })
+        #expect(try fixture.lastReceipt().outcome.rawValue == outcome)
+        #expect(fixture.remaining.count == 3)
+    }
+
+    @Test func unknownFindingsAndScansAreRefusedWithoutAsking() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        let asked: @Sendable (HelperReview) async -> Bool? = { _ in Issue.record("must not ask"); return true }
+        fixture.requestCleanup(scan: job, [report.findings[0].id, "f_" + String(repeating: "0", count: 32)])
+        _ = try await fixture.helper.runOnce(approve: asked)
+        #expect(try fixture.lastReceipt().outcome == .refused)
+        fixture.requestCleanup(scan: job, [])
+        _ = try await fixture.helper.runOnce(approve: asked)
+        #expect(try fixture.lastReceipt().outcome == .refused)
+        fixture.requestCleanup(scan: UUID(), [report.findings[0].id])
+        _ = try await fixture.helper.runOnce(approve: asked)
+        #expect(try fixture.lastReceipt().outcome == .stale)
+        #expect(fixture.remaining.count == 3)
+    }
+
+    @Test func aFileChangedSinceTheScanIsKept() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        try Data(count: 999).write(to: fixture.folder.appendingPathComponent("SECRET-b"))
+        fixture.requestCleanup(scan: job, report.findings.map(\.id))
+        _ = try await fixture.helper.runOnce(approve: { $0.items.count == 2 && $0.skipped.count == 1 })
+        #expect(fixture.remaining == ["SECRET-b"])
+        #expect(try fixture.lastReceipt().skipped == 1)
+    }
+
+    @Test func aReceiptLostOnTheWayIsSentAgainWithoutCleaningAgain() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[0].id])
+        fixture.adviser.dropNextResult()
+        await #expect(throws: HelperError.unavailable) {
+            _ = try await fixture.helper.runOnce(approve: { _ in true })
+        }
+        #expect(fixture.remaining == ["SECRET-a", "SECRET-b"])
+        let more = try await fixture.helper.runOnce(approve: { _ in Issue.record("must not ask again"); return true })
+        #expect(!more)
+        #expect(try fixture.lastReceipt().removed == 1)
+        let count = fixture.adviser.results.count
+        _ = try await fixture.helper.runOnce(approve: { _ in nil })
+        #expect(fixture.adviser.results.count == count)
+    }
+
+    @Test func openingTheAppDoesNotCloseARunInAnotherProcess() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[0].id])
+        let store = fixture.helper.executor.store
+        _ = try await fixture.helper.runOnce(approve: { _ in false })
+        let plan = try await fixture.helper.makePlan(nil, store)
+        _ = try store.request(id: plan.id, reason: nil)
+        let run = try store.holdRun(id: plan.id)
+        try store.begin(id: plan.id)
+        try store.closeInterruptedRuns()
+        #expect(store.plan(id: plan.id)?.state == .running)
+        store.releaseRun(id: plan.id, run)
+        try store.closeInterruptedRuns()
+        #expect(store.plan(id: plan.id)?.state == .failed)
+    }
+
+    @Test func anExpiredTokenIsRefreshedAndTheNewOneKept() async throws {
+        let fixture = try Fixture()
+        fixture.credentials.value?.expiresAt = .distantPast
+        #expect(try await !fixture.helper.runOnce(approve: { _ in nil }))
+        #expect(fixture.credentials.value?.refreshToken == "rotated")
+        #expect(fixture.credentials.value?.accessToken == "new")
+    }
+
+    @Test func onlySecureServersAndTheirOwnPairingPageAreAccepted() async throws {
+        for address in ["http://adviser.test", "ftp://adviser.test", "https://user@adviser.test", "file:///tmp"] {
+            #expect(throws: HelperError.invalidServer) { _ = try HelperClient(server: URL(string: address)!) }
+        }
+        _ = try HelperClient(server: URL(string: "http://localhost:3040")!)
+        let body = #"{"device_code":"d","user_code":"U","verification_uri_complete":"https://evil.test/device","expires_in":60}"#
+        let client = try HelperClient(server: URL(string: "https://adviser.test")!) { request in
+            (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await #expect(throws: HelperError.unexpectedResponse) { _ = try await client.startPairing() }
+    }
+
+    @Test func helperCommandsParseAndHaveNoWayToSkipReview() throws {
+        #expect(try CLICommandParser.parse(["helper", "pair"]) == .helper(.pair(server: HostedHelper.defaultServer)))
+        #expect(try CLICommandParser.parse(["helper", "run", "--once"]) == .helper(.run(once: true)))
+        for arguments in [["helper"], ["helper", "run", "--yes"], ["helper", "pair", "--server"], ["helper", "x"]] {
+            #expect(throws: CLIParseError.self) { _ = try CLICommandParser.parse(arguments) }
+        }
+    }
+
+    @Test func fileNamesCannotSendTerminalCodes() {
+        #expect(!HelperCommand.printable("a\u{1B}[2Kb\nc\r").contains { $0 == "\u{1B}" || $0.isNewline })
+    }
+}

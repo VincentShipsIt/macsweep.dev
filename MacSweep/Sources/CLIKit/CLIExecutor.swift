@@ -127,6 +127,9 @@ public enum CLIExecutor {
         case .mcp:
             return await MCPServer().runStdio()
 
+        case .helper(let action):
+            return try await HelperCommand.run(action)
+
         case .space(let format):
             let disk = await service.diskUsage()
             let output = CLISpaceOutput(

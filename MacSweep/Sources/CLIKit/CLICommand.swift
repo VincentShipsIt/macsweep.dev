@@ -18,6 +18,7 @@ public enum CLICommand: Sendable, Equatable {
     case doctor(CLIOutputFormat)
     case audit(refresh: Bool, includeAgent: Bool, format: CLIOutputFormat)
     case mcp
+    case helper(HelperAction)
     case space(CLIOutputFormat)
     case spaceLens(path: String?, depth: Int, minSize: Int64, format: CLIOutputFormat)
     case loginItemsList(CLIOutputFormat)
@@ -72,7 +73,44 @@ public enum CLIParseError: Error, LocalizedError, Sendable, Equatable {
     }
 }
 
+/// The connection to the hosted adviser. There is no `--yes`: a cleanup it asks
+/// for is always reviewed by a person in this terminal or in the app.
+public enum HelperAction: Equatable, Sendable {
+    case pair(server: URL)
+    case run(once: Bool)
+    case status
+    case unpair
+}
+
 public enum CLICommandParser {
+    static func parseHelper(_ arguments: ArraySlice<String>) throws -> HelperAction {
+        var rest = arguments
+        guard let action = rest.popFirst() else { throw CLIParseError.missingSubcommand("helper") }
+        let parsed: HelperAction
+        switch action {
+        case "pair":
+            var server = HostedHelper.defaultServer
+            if rest.first == "--server" {
+                rest.removeFirst()
+                guard let value = rest.popFirst() else { throw CLIParseError.missingValue("--server") }
+                guard let url = URL(string: value), url.host() != nil else {
+                    throw CLIParseError.invalidValue(flag: "--server", value: value)
+                }
+                server = url
+            }
+            parsed = .pair(server: server)
+        case "run":
+            let once = rest.first == "--once"
+            if once { rest.removeFirst() }
+            parsed = .run(once: once)
+        case "status": parsed = .status
+        case "unpair": parsed = .unpair
+        default: throw CLIParseError.unexpectedArgument(action)
+        }
+        if let extra = rest.first { throw CLIParseError.unexpectedArgument(extra) }
+        return parsed
+    }
+
     public static func parse(_ arguments: [String]) throws -> CLICommand {
         guard let command = arguments.first else {
             throw CLIParseError.missingCommand
@@ -105,6 +143,8 @@ public enum CLICommandParser {
                 throw CLIParseError.unexpectedArgument(extra)
             }
             return .mcp
+        case "helper":
+            return .helper(try parseHelper(arguments.dropFirst()))
         case "space":
             return try parseSpace(arguments.dropFirst())
         case "login-items":
@@ -839,6 +879,10 @@ public enum CLIHelp {
     Commands:
       macsweep audit [--refresh] [--agent] [--format json|text]
       macsweep mcp
+      macsweep helper pair [--server URL]
+      macsweep helper run [--once]
+      macsweep helper status
+      macsweep helper unpair
       macsweep scan [--modules <csv>] [--smart-care] [--format json|text]
       macsweep dry-run [--modules <csv>] [--smart-care] [--format json|text]
       macsweep apply [--modules <csv>] [--smart-care] [--yes] [--format json|text]
