@@ -71,6 +71,17 @@ struct TrashBinsModuleTests {
         #expect(!TrashBinsModule.hasTrash(userTrash: userTrash, volumes: []))
     }
 
+    @Test func unreadableTrashStillTriggersAScanButMissingTrashDoesNot() throws {
+        let root = try TempTestDirectory(prefix: "UnreadableTrash")
+        let trash = root.appendingPathComponent("UserTrash")
+        #expect(!TrashBinsModule.hasTrash(userTrash: trash, volumes: []))
+
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: trash.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: trash.path) }
+        #expect(TrashBinsModule.hasTrash(userTrash: trash, volumes: []))
+    }
+
     private func item(path: String, size: Int64) -> CleanupItem {
         CleanupItem(
             id: UUID(),

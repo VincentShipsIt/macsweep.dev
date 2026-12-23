@@ -94,13 +94,15 @@ struct TrashBinsModule: ScanModule {
     }
 
     /// Whether any of this user's trash folders holds something. Lists names only,
-    /// so the view can decide to scan without measuring everything twice.
+    /// so the view can decide to scan without measuring everything twice. A folder
+    /// that can't be read counts, so the scan runs and reports the error.
     static func hasTrash(
         userTrash: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"),
         volumes: [URL] = mountedVolumes()
     ) -> Bool {
         ([userTrash] + volumes.compactMap(userTrash(onVolume:))).contains { trash in
-            (try? ScanFileSystem.contentsOfDirectory(atPath: trash.path))?.isEmpty == false
+            guard ScanFileSystem.exists(atPath: trash.path) else { return false }
+            return (try? ScanFileSystem.contentsOfDirectory(atPath: trash.path))?.isEmpty != true
         }
     }
 
