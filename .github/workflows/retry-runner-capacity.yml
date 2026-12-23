@@ -44,13 +44,13 @@ jobs:
 
           # Things may have moved on during the wait. Re-running an old commit
           # would also cancel CI on the newer one, as both share a concurrency group.
-          IFS=$'\t' read -r attempt number event branch < <(gh api "$RUN" \
-            --jq '[.run_attempt, .run_number, .event, .head_branch] | @tsv')
+          IFS=$'\t' read -r attempt number branch < <(gh api "$RUN" \
+            --jq '[.run_attempt, .run_number, .head_branch] | @tsv')
           if [[ "$attempt" != "$ATTEMPT" ]]; then
             echo "Someone already re-ran this. Not retrying."
             exit 0
           fi
-          latest="$(gh api -X GET "$RUNS" -f branch="$branch" -f event="$event" -F per_page=1 \
+          latest="$(gh api -X GET "$RUNS" -f branch="$branch" -F per_page=1 \
             --jq '.workflow_runs[0].run_number')"
           if [[ "$latest" != "$number" ]]; then
             echo "Run $latest replaced run $number on $branch. Not retrying."
