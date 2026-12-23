@@ -52,29 +52,23 @@ struct TrashBinsModuleTests {
         #expect(result.errors.isEmpty)
     }
 
-    @Test func summaryCountsTrashOnOtherVolumes() async throws {
+    @Test func detectsTrashThatIsOnlyOnAnotherVolume() throws {
         let root = try TempTestDirectory(prefix: "VolumeTrash")
         let userTrash = root.appendingPathComponent("UserTrash")
         let volume = root.appendingPathComponent("External")
-        let volumeWithoutTrash = root.appendingPathComponent("Empty")
         let volumeTrash = volume.appendingPathComponent(".Trashes/\(getuid())")
         let otherUserTrash = volume.appendingPathComponent(".Trashes/other-user")
-        for directory in [userTrash, volumeTrash, otherUserTrash, volumeWithoutTrash] {
+        for directory in [userTrash, volumeTrash, otherUserTrash] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        try Data(count: 4096).write(to: volumeTrash.appendingPathComponent("a.bin"))
-        try Data(count: 4096).write(to: volumeTrash.appendingPathComponent(".hidden"))
-        try Data(count: 4096).write(to: otherUserTrash.appendingPathComponent("theirs.bin"))
+        try Data("theirs".utf8).write(to: otherUserTrash.appendingPathComponent("item.txt"))
+        let volumes = [URL(fileURLWithPath: "/"), volume, root.appendingPathComponent("NoTrash")]
 
-        let summary = await TrashSummary.current(
-            userTrash: userTrash,
-            volumes: [URL(fileURLWithPath: "/"), volume, volumeWithoutTrash]
-        )
+        #expect(!TrashBinsModule.hasTrash(userTrash: userTrash, volumes: volumes))
 
-        #expect(summary.userTrashCount == 0)
-        #expect(summary.volumeTrashCount == 2)
-        #expect(summary.volumeTrashSize >= 8192)
-        #expect(summary.totalCount == 2)
+        try Data("mine".utf8).write(to: volumeTrash.appendingPathComponent(".hidden"))
+        #expect(TrashBinsModule.hasTrash(userTrash: userTrash, volumes: volumes))
+        #expect(!TrashBinsModule.hasTrash(userTrash: userTrash, volumes: []))
     }
 
     private func item(path: String, size: Int64) -> CleanupItem {

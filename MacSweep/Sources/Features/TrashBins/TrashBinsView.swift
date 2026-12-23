@@ -9,12 +9,9 @@ struct TrashBinsView: View {
     /// `errorMessage` cluster this view used to declare inline.
     @StateObject private var model: ScanFeatureModel
 
-    /// Trash-specific state that isn't part of the shared scan machine: the
-    /// live bin summary (refreshed alongside every scan) and the "empty all"
-    /// confirmation, distinct from the shared `model.showingConfirmation` that
-    /// gates the selected-item deletion.
+    /// The "empty all" confirmation, distinct from the shared
+    /// `model.showingConfirmation` that gates the selected-item deletion.
     @State private var showingEmptyAllConfirmation = false
-    @State private var trashSummary: TrashSummary?
 
     /// When true, the auto-scan `.task` is skipped so injected snapshot data isn't
     /// immediately overwritten by a real Trash scan. Always false in production.
@@ -128,7 +125,7 @@ struct TrashBinsView: View {
             .animated(.scanCrossfade, value: model.scanPhase)
         }
         .task {
-            if !disableAutoLoad { await loadTrashSummary() }
+            if !disableAutoLoad { await scanIfTrashExists() }
         }
         .onChange(of: appState.hasFullDiskAccess) {
             guard !appState.hasFullDiskAccess else { return }
@@ -210,18 +207,10 @@ struct TrashBinsView: View {
 
     // MARK: - Actions
 
-    private func loadTrashSummary() async {
-        guard appState.hasFullDiskAccess else {
-            trashSummary = nil
-            return
-        }
-
-        trashSummary = await TrashSummary.current()
-
-        // Auto-scan if there are items
-        if trashSummary?.totalCount ?? 0 > 0 {
-            await scanTrash()
-        }
+    private func scanIfTrashExists() async {
+        guard appState.hasFullDiskAccess else { return }
+        let hasTrash = await Task.detached { TrashBinsModule.hasTrash() }.value
+        if hasTrash { await scanTrash() }
     }
 
     private func scanTrash() async {
@@ -240,10 +229,6 @@ struct TrashBinsView: View {
         ) {
             try await TrashBinsModule().scan()
         }
-
-        // Refresh the live bin summary after every scan, success or failure —
-        // mirroring the original which recomputed it in both branches.
-        trashSummary = await TrashSummary.current()
     }
 
     private func deleteSelected() async -> CleanupResult? {
@@ -261,8 +246,7 @@ struct TrashBinsView: View {
         // module's own delete. A blocked delete throws and is caught here.
         //
         // Deliberately NOT `model.clean(_:)`: Trash re-scans after deletion to
-        // reflect Finder-side changes and put-backs and to refresh `trashSummary`,
-        // where the shared `clean(_:)` epilogue prunes the list in place instead.
+        // reflect Finder-side changes and put-backs, where the shared `clean(_:)` epilogue prunes the list in place instead.
         let engine = ScanEngine()
         do {
             let result = try await engine.clean(items: itemsToDelete, dryRun: false, confirmedLargeDeletion: true)
@@ -307,7 +291,6 @@ struct TrashBinsView: View {
         do {
             try await module.emptyAllTrash()
             model.items = try await module.scan()
-            trashSummary = await TrashSummary.current()
             let result = TrashBinsModule.verifiedEmptyAllResult(
                 previewItems: previewItems,
                 remainingItems: model.items
@@ -319,7 +302,6 @@ struct TrashBinsView: View {
         } catch {
             Log.scanError("Empty Trash failed: \(error.localizedDescription)")
             model.items = (try? await module.scan()) ?? model.items
-            trashSummary = await TrashSummary.current()
             model.errorMessage = "Couldn't empty Trash: \(error.localizedDescription)"
             return nil
         }

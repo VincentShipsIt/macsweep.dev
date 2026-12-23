@@ -93,6 +93,17 @@ struct TrashBinsModule: ScanModule {
         return ScanFileSystem.exists(atPath: trash.path) ? trash : nil
     }
 
+    /// Whether any of this user's trash folders holds something. Lists names only,
+    /// so the view can decide to scan without measuring everything twice.
+    static func hasTrash(
+        userTrash: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"),
+        volumes: [URL] = mountedVolumes()
+    ) -> Bool {
+        ([userTrash] + volumes.compactMap(userTrash(onVolume:))).contains { trash in
+            (try? ScanFileSystem.contentsOfDirectory(atPath: trash.path))?.isEmpty == false
+        }
+    }
+
     func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
         await cleanItems(items, dryRun: dryRun) { item, _ in
             try CleanupFileRemover.permanent(item.path, module: item.module)
@@ -142,50 +153,6 @@ struct TrashBinsModule: ScanModule {
                 uniqueKeysWithValues: removedItems.map { ($0.id, .deletePermanently) }
             )
         )
-    }
-}
-
-// MARK: - Trash Summary
-
-struct TrashSummary {
-    let userTrashSize: Int64
-    let userTrashCount: Int
-    let volumeTrashSize: Int64
-    let volumeTrashCount: Int
-
-    var totalSize: Int64 { userTrashSize + volumeTrashSize }
-    var totalCount: Int { userTrashCount + volumeTrashCount }
-
-    var formattedSize: String {
-        totalSize.formattedFileSize
-    }
-
-    static func current(
-        userTrash: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"),
-        volumes: [URL] = TrashBinsModule.mountedVolumes()
-    ) async -> TrashSummary {
-        let user = await measure(userTrash)
-        var volumeSize: Int64 = 0
-        var volumeCount = 0
-
-        for volume in volumes {
-            guard let trash = TrashBinsModule.userTrash(onVolume: volume) else { continue }
-            let measured = await measure(trash)
-            volumeSize += measured.size
-            volumeCount += measured.count
-        }
-
-        return TrashSummary(
-            userTrashSize: user.size,
-            userTrashCount: user.count,
-            volumeTrashSize: volumeSize,
-            volumeTrashCount: volumeCount
-        )
-    }
-
-    private static func measure(_ trash: URL) async -> (size: Int64, count: Int) {
-        guard let contents = try? ScanFileSystem.contentsOfDirectory(atPath: trash.path) else { return (0, 0) }
-        return ((try? await DiskAnalyzer.directorySize(at: trash)) ?? 0, contents.count)
     }
 }
 
