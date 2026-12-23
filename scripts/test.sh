@@ -24,6 +24,10 @@ source "$REPO_ROOT/scripts/toolchain.sh"
 CLT_FW="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
 CLT_LIB="/Library/Developer/CommandLineTools/Library/Developer/usr/lib"
 
+# On Intel the parallel process-timing tests stall each other until they time out
+# (#335 moved CI there), so run serially on that architecture.
+[[ "$(uname -m)" != x86_64 ]] || set -- --no-parallel "$@"
+
 # A full Xcode install exposes an .xctest host; CLT-only does not. Each branch
 # assembles the right `swift test` argv; the shared runner below executes it once.
 typeset -a TEST_ARGS
