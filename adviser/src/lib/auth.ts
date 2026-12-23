@@ -7,7 +7,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { jwt } from "better-auth/plugins";
 import { db } from "./db";
 import { env, HELPER_RESOURCE, MCP_RESOURCE } from "./env";
-import { SCOPE_CLEANUP, SCOPE_HELPER, SCOPE_SCAN } from "./scopes";
+import { ASSISTANT_SCOPES, HELPER_SCOPES, SCOPE_CLEANUP, SCOPE_HELPER, SCOPE_SCAN } from "./scopes";
 
 export const auth = betterAuth({
   baseURL: env.ADVISER_ORIGIN,
@@ -23,8 +23,19 @@ export const auth = betterAuth({
       loginPage: "/login",
       consentPage: "/consent",
       resource: MCP_RESOURCE,
-      resources: [HELPER_RESOURCE],
+      resources: [
+        { identifier: MCP_RESOURCE, name: "MacSweep adviser", allowedScopes: ASSISTANT_SCOPES },
+        { identifier: HELPER_RESOURCE, name: "MacSweep helper", allowedScopes: HELPER_SCOPES },
+      ],
+      enforcePerClientResources: true,
       scopes: ["openid", "offline_access", SCOPE_SCAN, SCOPE_CLEANUP, SCOPE_HELPER],
+      // Assistants register themselves. They can never ask for the helper scope.
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      clientRegistrationDefaultScopes: ASSISTANT_SCOPES,
+      clientRegistrationAllowedScopes: ASSISTANT_SCOPES,
+      advertisedMetadata: { scopes_supported: ASSISTANT_SCOPES },
+      accessTokenExpiresIn: 900,
     }),
     cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
     oauthDeviceAuthorization({ verificationUri: "/device" }),
