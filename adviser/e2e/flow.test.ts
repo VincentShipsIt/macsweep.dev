@@ -139,3 +139,11 @@ test("pair, scan, request, receipt; and no token works where it should not", asy
   expect((await next()).status).toBe(404);
   await db.$disconnect();
 }, 40_000);
+
+test("no other site can frame the pages where someone approves access", async () => {
+  for (const page of ["/login", "/consent", "/device"]) {
+    const { headers } = await fetch(origin + page);
+    expect(headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+    expect(headers.get("x-frame-options")).toBe("DENY");
+  }
+});
