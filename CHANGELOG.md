@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Trash Bins now loads its list on opening when only an external drive has items
+  in its trash.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

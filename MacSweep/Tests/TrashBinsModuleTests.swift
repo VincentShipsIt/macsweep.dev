@@ -52,6 +52,36 @@ struct TrashBinsModuleTests {
         #expect(result.errors.isEmpty)
     }
 
+    @Test func detectsTrashThatIsOnlyOnAnotherVolume() throws {
+        let root = try TempTestDirectory(prefix: "VolumeTrash")
+        let userTrash = root.appendingPathComponent("UserTrash")
+        let volume = root.appendingPathComponent("External")
+        let volumeTrash = volume.appendingPathComponent(".Trashes/\(getuid())")
+        let otherUserTrash = volume.appendingPathComponent(".Trashes/other-user")
+        for directory in [userTrash, volumeTrash, otherUserTrash] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data("theirs".utf8).write(to: otherUserTrash.appendingPathComponent("item.txt"))
+        let volumes = [URL(fileURLWithPath: "/"), volume, root.appendingPathComponent("NoTrash")]
+
+        #expect(!TrashBinsModule.hasTrash(userTrash: userTrash, volumes: volumes))
+
+        try Data("mine".utf8).write(to: volumeTrash.appendingPathComponent(".hidden"))
+        #expect(TrashBinsModule.hasTrash(userTrash: userTrash, volumes: volumes))
+        #expect(!TrashBinsModule.hasTrash(userTrash: userTrash, volumes: []))
+    }
+
+    @Test func unreadableTrashStillTriggersAScanButMissingTrashDoesNot() throws {
+        let root = try TempTestDirectory(prefix: "UnreadableTrash")
+        let trash = root.appendingPathComponent("UserTrash")
+        #expect(!TrashBinsModule.hasTrash(userTrash: trash, volumes: []))
+
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: trash.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: trash.path) }
+        #expect(TrashBinsModule.hasTrash(userTrash: trash, volumes: []))
+    }
+
     private func item(path: String, size: Int64) -> CleanupItem {
         CleanupItem(
             id: UUID(),

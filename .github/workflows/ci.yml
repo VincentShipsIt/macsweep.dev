@@ -1,7 +1,11 @@
 name: CI
 
+# Branches are tested once, through their pull request. Running on push as well
+# doubled the demand for scarce hosted macOS runners.
 on:
   push:
+    branches: [master]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
