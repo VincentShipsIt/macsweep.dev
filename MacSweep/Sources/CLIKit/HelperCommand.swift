@@ -51,7 +51,9 @@ enum HelperCommand {
         switch event {
         case .scanning: print("Scanning…")
         case .scanSent(let findings): print("Sent \(findings) findings, without paths or names.")
+        case .scanTooLate: print("The scan took too long, so the adviser stopped waiting for it.")
         case .cleanupFinished(let outcome): print("Cleanup \(outcome).")
+        case .cleanupUnconfirmed: print("The cleanup's result isn't known yet. MacSweep will report it later.")
         case .offline: print("The adviser can't be reached. Trying again…")
         }
     }

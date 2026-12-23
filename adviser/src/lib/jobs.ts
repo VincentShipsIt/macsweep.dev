@@ -21,6 +21,7 @@ export const MAX_JOBS_PER_DAY = 50;
 
 export type JobErrorCode =
   | "not_found"
+  | "not_paired"
   | "device_limit"
   | "too_many_jobs"
   | "invalid"
@@ -86,7 +87,7 @@ export class JobService {
     const device = await this.db.device.findFirst({ where: { id: deviceId, userId, revokedAt: null } });
     const expected = Buffer.from(device?.secretHash ?? hash(""), "hex");
     const matches = timingSafeEqual(expected, Buffer.from(hash(secret), "hex"));
-    if (!device || !matches) throw new JobError("not_found", "That Mac is not paired.");
+    if (!device || !matches) throw new JobError("not_paired", "That Mac is not paired.");
     return this.db.device.update({ where: { id: device.id }, data: { lastSeenAt: this.now() } });
   }
 
@@ -174,7 +175,8 @@ export class JobService {
     });
     const job = await this.db.job.findFirst({ where: { id: jobId, deviceId: device.id } });
     if (!job) throw new JobError("not_found", "No such job.");
-    if (count === 0 && !(job.state === "finished" && job.kind === result.kind)) {
+    // A stored result counts as received, even once it has expired.
+    if (count === 0 && !(job.result !== null && job.kind === result.kind)) {
       throw new JobError("not_leased", "This job is no longer open.");
     }
     return job;
@@ -182,6 +184,7 @@ export class JobService {
 
   /** Deletes results a day after the request. */
   async purge(): Promise<number> {
+    await this.settle();
     const { count } = await this.db.job.deleteMany({
       where: { expiresAt: { lte: this.now() }, state: { not: "leased" } },
     });

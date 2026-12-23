@@ -8,10 +8,13 @@ private final class FakeAdviser: @unchecked Sendable {
     private let lock = NSLock()
     private var queue: [String] = []
     private var failNextResult = false
+    private var nextResultStatus = 200
+    private(set) var secrets: Set<String> = []
     private(set) var sent: [(path: String, body: String)] = []
 
     func enqueue(_ json: String) { lock.withLock { queue.append(json) } }
     func dropNextResult() { lock.withLock { failNextResult = true } }
+    func answerNextResult(_ status: Int) { lock.withLock { nextResultStatus = status } }
     var results: [String] { lock.withLock { sent.filter { $0.path.hasSuffix("/result") }.map(\.body) } }
 
     var transport: HelperClient.Transport {
@@ -19,9 +22,11 @@ private final class FakeAdviser: @unchecked Sendable {
             let path = request.url!.path()
             let answer: (Int, String) = try lock.withLock {
                 sent.append((path, String(decoding: request.httpBody ?? Data(), as: UTF8.self)))
-                if path.hasSuffix("/result"), failNextResult {
-                    failNextResult = false
-                    throw URLError(.networkConnectionLost)
+                if let secret = request.value(forHTTPHeaderField: "X-MacSweep-Secret") { secrets.insert(secret) }
+                if path.hasSuffix("/result") {
+                    defer { (failNextResult, nextResultStatus) = (false, 200) }
+                    if failNextResult { throw URLError(.networkConnectionLost) }
+                    if nextResultStatus != 200 { return (nextResultStatus, "{}") }
                 }
                 switch path {
                 case "/api/helper/jobs/next": return queue.isEmpty ? (204, "") : (200, queue.removeFirst())
@@ -50,15 +55,18 @@ private final class Fixture {
     let credentials = MemoryCredentials()
     var helper = HostedHelper()
 
-    init() throws {
+    init(beforeRemoval: @escaping @Sendable (URL) -> Void = { _ in }) throws {
         root = try TempTestDirectory(prefix: "SECRET-helper")
         folder = root.url.appendingPathComponent("SECRET-files")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (index, name) in ["SECRET-a", "SECRET-b", "SECRET-c"].enumerated() {
             try Data(count: 100 * (index + 1)).write(to: folder.appendingPathComponent(name))
         }
+        let plans = root.url.appendingPathComponent("plans")
+        var module = FolderCleanupModule(folder: folder)
+        module.beforeRemoving = { _ in beforeRemoval(plans) }
         let engine = ScanEngine(
-            modules: [FolderCleanupModule(folder: folder)], cleanupHistoryStore: CleanupHistoryStore(inMemory: true)
+            modules: [module], cleanupHistoryStore: CleanupHistoryStore(inMemory: true)
         )
         credentials.value = HelperCredential(
             server: URL(string: "https://adviser.test")!, macID: "mac", secret: "s",
@@ -67,7 +75,7 @@ private final class Fixture {
         helper.credentials = credentials
         helper.transport = adviser.transport
         helper.executor = AgentCleanupExecutor(
-            store: AgentCleanupPlanStore(directory: root.url.appendingPathComponent("plans")), engine: engine
+            store: AgentCleanupPlanStore(directory: plans), engine: engine
         )
         helper.makePlan = { _, store in
             try await MacSweepHeadlessService(engine: engine).createAgentCleanupPlan(
@@ -176,6 +184,95 @@ struct HostedHelperTests {
         let count = fixture.adviser.results.count
         _ = try await fixture.helper.runOnce(approve: { _ in nil })
         #expect(fixture.adviser.results.count == count)
+    }
+
+    @Test func aReceiptThatSaidNobodyWasAskedIsSentAgainUnchanged() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[0].id])
+        fixture.adviser.dropNextResult()
+        await #expect(throws: HelperError.unavailable) {
+            _ = try await fixture.helper.runOnce(approve: { _ in nil })
+        }
+        _ = try await fixture.helper.runOnce(approve: { _ in nil })
+        #expect(fixture.adviser.results.count == 3)
+        #expect(try fixture.lastReceipt().outcome == .refused)
+    }
+
+    @Test func aJobTheAdviserForgotDoesNotStopLaterWork() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[0].id])
+        fixture.adviser.dropNextResult()
+        _ = try? await fixture.helper.runOnce(approve: { _ in false })
+        fixture.adviser.answerNextResult(404)
+        _ = try await fixture.scan()
+        let count = fixture.adviser.results.count
+        #expect(try await !fixture.helper.runOnce(approve: { _ in nil }))
+        #expect(fixture.adviser.results.count == count)
+    }
+
+    @Test func anUnknownModuleIsReportedAndTheHelperKeepsWorking() async throws {
+        let fixture = try Fixture()
+        let makePlan = fixture.helper.makePlan
+        fixture.helper.makePlan = { _, _ in throw HeadlessServiceError.invalidModules(["not-a-module"]) }
+        let (_, report) = try await fixture.scan()
+        #expect(report.modulesFailed == ["not-a-module"] && report.findings.isEmpty)
+        fixture.helper.makePlan = makePlan
+        #expect(try await fixture.scan().report.findings.count == 3)
+    }
+
+    @Test func aSecondHelperCannotAnswerForThePersonReviewingInTheFirst() async throws {
+        let fixture = try Fixture()
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[0].id])
+        let second = fixture.helper
+        _ = try await fixture.helper.runOnce(approve: { _ in
+            await #expect(throws: HelperError.alreadyRunning) { _ = try await second.runOnce(approve: { _ in false }) }
+            return true
+        })
+        #expect(fixture.remaining == ["SECRET-a", "SECRET-b"])
+        #expect(try fixture.lastReceipt().outcome == .completed)
+    }
+
+    @Test func aNewPairingIsNeverUsedForTheOldServer() async throws {
+        let fixture = try Fixture()
+        let (credentials, makePlan) = (fixture.credentials, fixture.helper.makePlan)
+        let replacement = HelperCredential(
+            server: URL(string: "https://other.test")!, macID: "mac-2", secret: "other",
+            accessToken: "t2", refreshToken: "r2", expiresAt: .distantFuture
+        )
+        for next in [replacement, nil] {
+            fixture.helper.makePlan = { modules, store in
+                credentials.value = next
+                return try await makePlan(modules, store)
+            }
+            await #expect(throws: HelperError.revoked) { _ = try await fixture.scan() }
+            #expect(credentials.value == next)
+            credentials.value = HelperCredential(
+                server: URL(string: "https://adviser.test")!, macID: "mac", secret: "s",
+                accessToken: "t", refreshToken: "r", expiresAt: .distantFuture
+            )
+        }
+        #expect(fixture.adviser.secrets == ["s"])
+        #expect(fixture.adviser.results.isEmpty)
+    }
+
+    @Test func aCleanupWhoseReceiptCouldNotBeSavedIsNeverCalledRefused() async throws {
+        func setMode(_ mode: Int, _ folder: URL) {
+            try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        let fixture = try Fixture(beforeRemoval: { setMode(0o500, $0) })
+        let plans = fixture.helper.executor.store.directory
+        defer { setMode(0o700, plans) }
+        let (job, report) = try await fixture.scan()
+        fixture.requestCleanup(scan: job, [report.findings[0].id])
+        _ = try? await fixture.helper.runOnce(approve: { _ in true })
+        #expect(fixture.remaining == ["SECRET-a", "SECRET-b"])
+        #expect(fixture.adviser.results.count == 1)
+        setMode(0o700, plans)
+        _ = try await fixture.helper.runOnce(approve: { _ in Issue.record("must not ask again"); return true })
+        #expect(try fixture.lastReceipt().outcome == .interrupted)
     }
 
     @Test func openingTheAppDoesNotCloseARunInAnotherProcess() async throws {

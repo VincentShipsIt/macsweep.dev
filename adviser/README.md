@@ -17,7 +17,7 @@ bun install
 bun run build          # needs the variables in .env.example
 bun run test           # job rules, on a throwaway Postgres
 bun run e2e            # sign-in, pairing and MCP over HTTP, on the built server
-WITH_HELPER=1 bun run e2e   # also the real Swift helper; run `swift build --build-tests` first
+WITH_HELPER=1 bun run e2e   # also the real Swift helper; run `swift build --package-path ../MacSweep --build-tests` first
 ```
 
 `bun run test` and `bun run e2e` need the Postgres binaries on `PATH`. They never use `DATABASE_URL`.

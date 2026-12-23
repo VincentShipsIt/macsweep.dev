@@ -3,7 +3,7 @@ import { MAX_REPORT_BYTES } from "./contract";
 import { JobError, type JobErrorCode, type JobService } from "./jobs";
 
 const STATUS: Record<JobErrorCode, number> = {
-  not_found: 404, device_limit: 409, too_many_jobs: 429, invalid: 400, stale_scan: 409, not_leased: 409, too_large: 413,
+  not_found: 404, not_paired: 401, device_limit: 409, too_many_jobs: 429, invalid: 400, stale_scan: 409, not_leased: 409, too_large: 413,
 };
 const pairBody = z.strictObject({ name: z.string().trim().min(1).max(60) });
 

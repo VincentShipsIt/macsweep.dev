@@ -76,8 +76,8 @@ test("another user or Mac cannot see or touch a job", async () => {
   expect(await jobs.latestScan("b", device.id)).toBeNull();
   expect(await code(jobs.finish(other.device, scan.id, JSON.stringify(report())))).toBe("not_found");
   expect(await code(jobs.requestCleanup("a", second.device.id, { scanId: scan.id, findingIds: [id(1)] }))).toBe("not_found");
-  expect(await code(jobs.authenticate("b", device.id, "x"))).toBe("not_found");
-  expect(await code(jobs.authenticate("b", second.device.id, second.secret))).toBe("not_found");
+  expect(await code(jobs.authenticate("b", device.id, "x"))).toBe("not_paired");
+  expect(await code(jobs.authenticate("b", second.device.id, second.secret))).toBe("not_paired");
   expect(await code(jobs.authenticate("a", second.device.id, second.secret))).toBe("ok");
 });
 
@@ -118,7 +118,7 @@ test("revoking stops the Mac and cancels what was waiting", async () => {
   const { device, secret } = await mac("a");
   const scan = await jobs.requestScan("a", device.id, {});
   await jobs.revoke("a", device.id);
-  expect(await code(jobs.authenticate("a", device.id, secret))).toBe("not_found");
+  expect(await code(jobs.authenticate("a", device.id, secret))).toBe("not_paired");
   expect(await code(jobs.requestScan("a", device.id, {}))).toBe("not_found");
   expect((await jobs.job("a", scan.id)).state).toBe("cancelled");
 });
@@ -137,4 +137,22 @@ test("purge removes results after a day", async () => {
   advance(JOB_LIFETIME_MS);
   expect(await jobs.purge()).toBe(1);
   expect(await code(jobs.job("a", scan.id))).toBe("not_found");
+});
+
+test("purge removes a job its Mac abandoned, but not one still in progress", async () => {
+  const { device } = await mac("a");
+  await jobs.requestScan("a", device.id, {});
+  advance(JOB_LIFETIME_MS - 1000);
+  await jobs.lease(device);
+  advance(2000);
+  expect(await jobs.purge()).toBe(0);
+  advance(SCAN_LEASE_MS);
+  expect(await jobs.purge()).toBe(1);
+});
+
+test("a receipt sent again after its job expired is still acknowledged", async () => {
+  const { device, scan } = await scanned("a");
+  advance(JOB_LIFETIME_MS);
+  expect((await jobs.job("a", scan.id)).state).toBe("expired");
+  expect((await jobs.finish(device, scan.id, JSON.stringify(report()))).state).toBe("expired");
 });

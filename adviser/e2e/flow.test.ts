@@ -99,7 +99,8 @@ test("pair, scan, request, receipt; and no token works where it should not", asy
   const finish = (id: string, body: object) =>
     fetch(`${HELPER_RESOURCE}/jobs/${id}/result`, { ...post(body, asMac), method: "PUT" });
   expect((await next()).status).toBe(204);
-  expect((await fetch(`${HELPER_RESOURCE}/jobs/next`, post({}, { ...asMac, "x-macsweep-secret": "wrong" }))).status).toBe(404);
+  expect((await fetch(`${HELPER_RESOURCE}/jobs/next`, post({}, { ...asMac, "x-macsweep-secret": "wrong" }))).status).toBe(401);
+  expect((await finish(crypto.randomUUID(), { kind: "cleanup", outcome: "stale", removed: 0, skipped: 0, failed: 0, removedBytes: 0 })).status).toBe(404);
 
   const call = await connect(assistant);
   const { macs } = await call("macsweep_list_macs");
@@ -133,10 +134,9 @@ test("pair, scan, request, receipt; and no token works where it should not", asy
   expect((await mallory("macsweep_list_macs")).macs).toEqual([]);
   expect((await mallory("macsweep_get_job", { jobId: job.id })).error).toBeString();
   expect((await mallory("macsweep_request_scan", { macId: mac.macId })).error).toBeString();
-  expect((await mallory("macsweep_unpair_mac", { macId: mac.macId })).error).toBeString();
 
-  await call("macsweep_unpair_mac", { macId: mac.macId });
-  expect((await next()).status).toBe(404);
+  await fetch(`${HELPER_RESOURCE}/devices/self`, { method: "DELETE", headers: asMac });
+  expect((await next()).status).toBe(401);
   await db.$disconnect();
 }, 40_000);
 

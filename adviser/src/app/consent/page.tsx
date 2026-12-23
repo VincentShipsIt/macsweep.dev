@@ -28,7 +28,7 @@ export default function Consent() {
   return (
     <>
       <h1>Connect {name ? `“${name}”` : "an assistant"} to MacSweep?</h1>
-      {target && <p>It will return to <strong>{new URL(target).host}</strong>. The name above is chosen by the assistant, so check this address.</p>}
+      {target && <p>It will return to <strong>{new URL(target).host || target}</strong>. The name above is chosen by the assistant, so check this address.</p>}
       <p>It will be able to:</p>
       <ul>{scopes.map((scope) => <li key={scope}>{MEANING[scope]}</li>)}</ul>
       <div className="row">

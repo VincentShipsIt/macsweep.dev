@@ -22,7 +22,9 @@ public struct HelperReview: Sendable {
 public enum HelperEvent: Sendable, Equatable {
     case scanning
     case scanSent(findings: Int)
+    case scanTooLate
     case cleanupFinished(String)
+    case cleanupUnconfirmed
     case offline
 }
 
@@ -75,6 +77,11 @@ public struct HostedHelper: Sendable {
         }
         do {
             let (client, credential) = try await connect(stored)
+            // The last chance to report what already ran. A running helper does its own.
+            if let run = try? holdHelper() {
+                defer { try? run.close() }
+                try? await deliverOpenReceipts(client, credential)
+            }
             try await client.unpair(credential)
             return true
         } catch HelperError.revoked {
@@ -86,12 +93,16 @@ public struct HostedHelper: Sendable {
 
     // MARK: - Running
 
-    /// Handles waiting work once. Returns false when there was none.
+    /// Handles waiting work once. Returns false when there was none. Only one
+    /// helper works at a time, or a second one could answer a request that a
+    /// person is still reviewing in the first.
     public func runOnce(
         approve: @Sendable (HelperReview) async -> Bool?,
         report: @Sendable (HelperEvent) -> Void = { _ in }
     ) async throws -> Bool {
         guard let stored = credentials.load() else { throw HelperError.notPaired }
+        let run = try holdHelper()
+        defer { try? run.close() }
         let (client, credential) = try await connect(stored)
         try await deliverOpenReceipts(client, credential)
         guard let job = try await client.nextJob(credential) else { return false }
@@ -99,24 +110,23 @@ public struct HostedHelper: Sendable {
         switch job.kind {
         case "scan":
             report(.scanning)
-            let plan = try await makePlan(job.params.modules, executor.store)
+            let body = try await scan(job)
             // A long scan can outlive the token.
             let (client, credential) = try await connect(credential)
-            let body = await scanReport(for: plan)
-            try updateJournal { journal in
-                journal.scans = journal.scans.filter { executor.store.plan(id: $0.value)?.state() == .planned }
-                if !plan.items.isEmpty { journal.scans[job.id] = plan.id }
+            do {
+                try await client.send(body, for: job.id, as: credential)
+                report(.scanSent(findings: body.totalFindings))
+            } catch HelperError.jobClosed {
+                report(.scanTooLate)
             }
-            try await client.send(body, for: job.id, as: credential)
-            report(.scanSent(findings: body.totalFindings))
         case "cleanup":
             guard let receipt = try await cleanUp(job, approve: approve) else {
-                report(.cleanupFinished("running in the MacSweep app"))
+                report(.cleanupUnconfirmed)
                 return true
             }
+            try updateJournal { $0.receipts[job.id] = receipt }
             let (client, credential) = try await connect(credential)
-            try await client.send(receipt, for: job.id, as: credential)
-            try updateJournal { $0.openCleanups[job.id] = nil }
+            try await deliver(receipt, for: job.id, client, credential)
             report(.cleanupFinished(receipt.outcome.rawValue))
         default:
             throw HelperError.unexpectedResponse
@@ -124,8 +134,24 @@ public struct HostedHelper: Sendable {
         return true
     }
 
-    /// Nil when the app is cleaning the same request right now. Its receipt is
-    /// delivered on a later round.
+    private func scan(_ job: HelperJob) async throws -> HelperScanReport {
+        let usage = await MacSweepHeadlessService().diskUsage()
+        let disk = HelperScanReport.Disk(totalBytes: usage.totalBytes, freeBytes: usage.freeBytes)
+        let plan: AgentCleanupPlan
+        do {
+            plan = try await makePlan(job.params.modules, executor.store)
+        } catch HeadlessServiceError.invalidModules(let unknown) {
+            return HelperScanReport(unknownModules: unknown, disk: disk, fullDiskAccess: FullDiskAccess.hasAccess)
+        }
+        try updateJournal { journal in
+            journal.scans = journal.scans.filter { executor.store.plan(id: $0.value)?.state() == .planned }
+            if !plan.items.isEmpty { journal.scans[job.id] = plan.id }
+        }
+        return HelperScanReport(plan: plan, disk: disk, fullDiskAccess: FullDiskAccess.hasAccess)
+    }
+
+    /// Nil when the app is cleaning the same request right now, or when a cleanup
+    /// ran but its result could not be saved. A later round reports the outcome.
     private func cleanUp(
         _ job: HelperJob, approve: @Sendable (HelperReview) async -> Bool?
     ) async throws -> HelperCleanupReceipt? {
@@ -164,13 +190,17 @@ public struct HostedHelper: Sendable {
             // The app may have answered the same request first. Report what it did.
             if let plan = store.plan(id: chosen.id), let receipt = HelperCleanupReceipt(plan: plan) { return receipt }
             if case .notApprovable(.running) = error { return nil }
+            // It started, so files may be gone. Calling that refused would be false.
+            if store.plan(id: chosen.id)?.state() == .running { return nil }
             try? store.decline(id: chosen.id)
             return HelperCleanupReceipt(.refused)
         }
     }
 
     private func deliverOpenReceipts(_ client: HelperClient, _ credential: HelperCredential) async throws {
-        let open = HelperJournal.load(from: journalURL).openCleanups
+        let journal = HelperJournal.load(from: journalURL)
+        for (job, receipt) in journal.receipts { try await deliver(receipt, for: job, client, credential) }
+        let open = journal.openCleanups.filter { journal.receipts[$0.key] == nil }
         guard !open.isEmpty else { return }
         try executor.store.closeInterruptedRuns()
         for (job, planID) in open {
@@ -179,31 +209,50 @@ public struct HostedHelper: Sendable {
             let latest = executor.store.plan(id: planID)
             if latest?.state() == .running { continue }
             let receipt = latest.map { HelperCleanupReceipt(plan: $0) ?? .init(.interrupted) } ?? .init(.stale)
-            do {
-                try await client.send(receipt, for: job, as: credential)
-            } catch HelperError.unexpectedResponse {
-                // The adviser closed the job. The result stays in Cleanup History.
-            }
-            try updateJournal { $0.openCleanups[job] = nil }
+            try await deliver(receipt, for: job, client, credential)
         }
     }
 
-    private func connect(_ credential: HelperCredential) async throws -> (HelperClient, HelperCredential) {
-        let client = try HelperClient(server: credential.server, transport: transport)
-        let current = credentials.load() ?? credential
-        guard current.expiresAt.timeIntervalSinceNow < 60 else { return (client, current) }
-        let updated = try await client.refresh(current)
-        try credentials.save(updated)
-        return (client, updated)
+    private func deliver(
+        _ receipt: HelperCleanupReceipt, for job: UUID, _ client: HelperClient, _ credential: HelperCredential
+    ) async throws {
+        do {
+            try await client.send(receipt, for: job, as: credential)
+        } catch HelperError.jobClosed, HelperError.unexpectedResponse {
+            // The adviser won't take it. The result stays in Cleanup History.
+        }
+        try updateJournal {
+            $0.openCleanups[job] = nil
+            $0.receipts[job] = nil
+        }
     }
 
-    private func scanReport(for plan: AgentCleanupPlan) async -> HelperScanReport {
-        let disk = await MacSweepHeadlessService().diskUsage()
-        return HelperScanReport(
-            plan: plan,
-            disk: .init(totalBytes: disk.totalBytes, freeBytes: disk.freeBytes),
-            fullDiskAccess: FullDiskAccess.hasAccess
+    /// Held while this process handles work. The system drops it if the process dies.
+    func holdHelper() throws -> FileHandle {
+        let directory = executor.store.directory
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
+        let descriptor = open(directory.appending(path: "hosted-helper.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw AgentCleanupPlanError.storage(String(cString: strerror(errno))) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            throw HelperError.alreadyRunning
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    /// Uses the newest token, but only of the same pairing. If this Mac was
+    /// unpaired or paired elsewhere meanwhile, the old work stops here, so one
+    /// server never gets another's credentials.
+    private func connect(_ credential: HelperCredential) async throws -> (HelperClient, HelperCredential) {
+        let client = try HelperClient(server: credential.server, transport: transport)
+        guard let current = credentials.load(), current.isSamePairing(as: credential) else { throw HelperError.revoked }
+        guard current.expiresAt.timeIntervalSinceNow < 60 else { return (client, current) }
+        let updated = try await client.refresh(current)
+        guard credentials.load()?.isSamePairing(as: credential) == true else { throw HelperError.revoked }
+        try credentials.save(updated)
+        return (client, updated)
     }
 
     private func updateJournal(_ change: (inout HelperJournal) -> Void) throws {

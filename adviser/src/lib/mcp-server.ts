@@ -90,15 +90,6 @@ export function buildMcpServer(jobs: JobService, userId: string, scopes: Readonl
       reply(SCOPE_CLEANUP, async () => jobView(await jobs.requestCleanup(userId, macId, { scanId, findingIds }))),
   );
 
-  server.registerTool(
-    "macsweep_unpair_mac",
-    { description: "Unpair a Mac and cancel its waiting requests.", inputSchema: z.object({ macId }) },
-    ({ macId }) => reply(SCOPE_SCAN, async () => {
-      await jobs.revoke(userId, macId);
-      return { unpaired: macId };
-    }),
-  );
-
   return server;
 }
 

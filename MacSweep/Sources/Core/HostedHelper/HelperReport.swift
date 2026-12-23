@@ -65,6 +65,18 @@ struct HelperScanReport: Codable, Equatable {
         self.disk = disk
     }
 
+    /// For a request that names modules this Mac doesn't have.
+    init(unknownModules: [String], disk: Disk, fullDiskAccess: Bool) {
+        modulesScanned = []
+        modulesFailed = unknownModules
+        self.fullDiskAccess = fullDiskAccess
+        totalFindings = 0
+        totalBytes = 0
+        retained = 0
+        findings = []
+        self.disk = disk
+    }
+
     private static func action(_ disposition: String) -> String {
         switch CleanupHistoryAction(rawValue: disposition) {
         case .moveToTrash: return "trash"

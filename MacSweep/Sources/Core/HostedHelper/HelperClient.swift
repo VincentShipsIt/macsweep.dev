@@ -7,6 +7,9 @@ public enum HelperError: LocalizedError, Equatable {
     case pairingDenied
     case pairingExpired
     case revoked
+    /// The adviser no longer waits for this job's result.
+    case jobClosed
+    case alreadyRunning
     case unavailable
     case unexpectedResponse
     case keychain
@@ -19,6 +22,8 @@ public enum HelperError: LocalizedError, Equatable {
         case .pairingDenied: return "Pairing was cancelled in the browser."
         case .pairingExpired: return "The pairing code expired. Run macsweep helper pair again."
         case .revoked: return "This Mac was unpaired. Run macsweep helper pair to connect it again."
+        case .jobClosed: return "The adviser is no longer waiting for this result."
+        case .alreadyRunning: return "Another macsweep helper is already running on this Mac."
         case .unavailable: return "The adviser can't be reached right now."
         case .unexpectedResponse: return "The adviser sent an answer MacSweep doesn't understand."
         case .keychain: return "The pairing could not be saved in your Keychain."
@@ -33,6 +38,10 @@ struct HelperCredential: Codable, Equatable {
     var accessToken: String
     var refreshToken: String
     var expiresAt: Date
+
+    func isSamePairing(as other: HelperCredential) -> Bool {
+        server == other.server && macID == other.macID
+    }
 }
 
 struct HelperJob: Decodable, Equatable {
@@ -153,7 +162,9 @@ struct HelperClient: Sendable {
     func send(_ body: some Encodable, for job: UUID, as credential: HelperCredential) async throws {
         var request = request("PUT", "api/helper/jobs/\(job.uuidString.lowercased())/result", Self.headers(credential))
         request.httpBody = try JSONEncoder().encode(body)
-        try Self.check(try await perform(request).1)
+        let response = try await perform(request).1
+        if response.statusCode == 404 || response.statusCode == 409 { throw HelperError.jobClosed }
+        try Self.check(response)
     }
 
     func unpair(_ credential: HelperCredential) async throws {
@@ -217,7 +228,7 @@ struct HelperClient: Sendable {
     private static func check(_ response: HTTPURLResponse) throws {
         switch response.statusCode {
         case 200..<300: return
-        case 401, 404: throw HelperError.revoked
+        case 401: throw HelperError.revoked
         case 429, 500...: throw HelperError.unavailable
         default: throw HelperError.unexpectedResponse
         }

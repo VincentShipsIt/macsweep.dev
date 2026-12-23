@@ -49,6 +49,8 @@ struct HelperJournal: Codable, Equatable {
     var scans: [UUID: UUID] = [:]
     /// Cleanup job to its plan, until the receipt is delivered.
     var openCleanups: [UUID: UUID] = [:]
+    /// Receipts to deliver exactly as they were first written.
+    var receipts: [UUID: HelperCleanupReceipt] = [:]
 
     static func load(from url: URL) -> HelperJournal {
         (try? JSONDecoder().decode(HelperJournal.self, from: Data(contentsOf: url))) ?? HelperJournal()
