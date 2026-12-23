@@ -60,7 +60,10 @@ public struct HostedHelper: Sendable {
         let tokens = try await client.waitForApproval(code)
         let credential = try await client.register(name: name, tokens: tokens)
         do {
-            try credentials.save(credential)
+            try changingPairing {
+                guard credentials.load() == nil else { throw HelperError.alreadyPaired }
+                try credentials.save(credential)
+            }
         } catch {
             try? await client.unpair(credential)
             throw error
@@ -72,8 +75,11 @@ public struct HostedHelper: Sendable {
     public func unpair() async throws -> Bool {
         guard let stored = credentials.load() else { throw HelperError.notPaired }
         defer {
-            credentials.delete()
-            try? FileManager.default.removeItem(at: journalURL)
+            try? changingPairing {
+                guard credentials.load()?.isSamePairing(as: stored) == true else { return }
+                credentials.delete()
+                try? FileManager.default.removeItem(at: journalURL)
+            }
         }
         do {
             let (client, credential) = try await connect(stored)
@@ -229,13 +235,25 @@ public struct HostedHelper: Sendable {
 
     /// Held while this process handles work. The system drops it if the process dies.
     func holdHelper() throws -> FileHandle {
+        try lock("hosted-helper.lock", LOCK_EX | LOCK_NB)
+    }
+
+    /// Checks and changes the pairing in one step across processes, so saving a
+    /// refreshed token can't bring back a pairing that was just removed.
+    private func changingPairing(_ change: () throws -> Void) throws {
+        let held = try lock("hosted-helper-pairing.lock", LOCK_EX)
+        defer { try? held.close() }
+        try change()
+    }
+
+    private func lock(_ name: String, _ operation: Int32) throws -> FileHandle {
         let directory = executor.store.directory
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
-        let descriptor = open(directory.appending(path: "hosted-helper.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        let descriptor = open(directory.appending(path: name).path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw AgentCleanupPlanError.storage(String(cString: strerror(errno))) }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        guard flock(descriptor, operation) == 0 else {
             close(descriptor)
             throw HelperError.alreadyRunning
         }
@@ -250,8 +268,10 @@ public struct HostedHelper: Sendable {
         guard let current = credentials.load(), current.isSamePairing(as: credential) else { throw HelperError.revoked }
         guard current.expiresAt.timeIntervalSinceNow < 60 else { return (client, current) }
         let updated = try await client.refresh(current)
-        guard credentials.load()?.isSamePairing(as: credential) == true else { throw HelperError.revoked }
-        try credentials.save(updated)
+        try changingPairing {
+            guard credentials.load()?.isSamePairing(as: credential) == true else { throw HelperError.revoked }
+            try credentials.save(updated)
+        }
         return (client, updated)
     }
 

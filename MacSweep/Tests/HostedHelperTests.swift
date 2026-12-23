@@ -43,8 +43,15 @@ private final class FakeAdviser: @unchecked Sendable {
 
 private final class MemoryCredentials: HelperCredentialStore, @unchecked Sendable {
     var value: HelperCredential?
+    /// Runs once, between the decision to save and the save.
+    var beforeSave: (@Sendable () -> Void)?
     func load() -> HelperCredential? { value }
-    func save(_ credential: HelperCredential) { value = credential }
+    func save(_ credential: HelperCredential) {
+        let hook = beforeSave
+        beforeSave = nil
+        hook?()
+        value = credential
+    }
     func delete() { value = nil }
 }
 
@@ -298,6 +305,23 @@ struct HostedHelperTests {
         #expect(try await !fixture.helper.runOnce(approve: { _ in nil }))
         #expect(fixture.credentials.value?.refreshToken == "rotated")
         #expect(fixture.credentials.value?.accessToken == "new")
+    }
+
+    @Test func unpairingWhileATokenIsSavedStaysUnpaired() async throws {
+        let fixture = try Fixture()
+        let (helper, credentials) = (fixture.helper, fixture.credentials)
+        credentials.value?.expiresAt = .distantPast
+        let (unpaired, finished) = AsyncStream<Bool>.makeStream()
+        credentials.beforeSave = {
+            Task.detached {
+                finished.yield((try? await helper.unpair()) ?? false)
+                finished.finish()
+            }
+            Thread.sleep(forTimeInterval: 0.5) // time for the unpair to get in between
+        }
+        _ = try? await helper.runOnce(approve: { _ in nil })
+        for await confirmed in unpaired { #expect(confirmed) }
+        #expect(credentials.value == nil)
     }
 
     @Test func onlySecureServersAndTheirOwnPairingPageAreAccepted() async throws {
