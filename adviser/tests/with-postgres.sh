@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 # Runs a command against a throwaway Postgres that listens only on a local socket.
 set -euo pipefail
 export LC_ALL=C

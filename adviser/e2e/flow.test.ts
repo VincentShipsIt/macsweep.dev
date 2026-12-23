@@ -1,9 +1,10 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, test } from "bun:test";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { db } from "../src/lib/db";
 import { env, HELPER_RESOURCE, MCP_RESOURCE } from "../src/lib/env";
 import { HELPER_CLIENT_ID } from "../src/lib/scopes";
+import { signIn } from "./session";
 
 const origin = env.ADVISER_ORIGIN;
 const api = `${origin}/api/auth`;
@@ -14,16 +15,6 @@ const form = (values: Record<string, string>) => ({
 const post = (body: unknown, headers: Record<string, string> = {}) => ({
   method: "POST", headers: { "content-type": "application/json", origin, ...headers }, body: JSON.stringify(body),
 });
-
-/** Stands in for GitHub: a signed session cookie for a stored user. */
-async function signIn(id: string) {
-  const now = new Date();
-  const token = randomBytes(24).toString("hex");
-  await db.user.create({ data: { id, name: id, email: `${id}@example.test`, emailVerified: true, createdAt: now, updatedAt: now } });
-  await db.session.create({ data: { id: `s-${id}`, token, userId: id, expiresAt: new Date(+now + 3.6e6), createdAt: now, updatedAt: now } });
-  const signature = createHmac("sha256", env.BETTER_AUTH_SECRET).update(token).digest("base64");
-  return `better-auth.session_token=${encodeURIComponent(`${token}.${signature}`)}`;
-}
 
 async function register(scope?: string) {
   return fetch(`${api}/oauth2/register`, post({

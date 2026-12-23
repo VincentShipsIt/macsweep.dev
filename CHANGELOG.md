@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`macsweep helper` (`#322`):** Pairs this Mac with the hosted adviser, so an
+  assistant can ask for a scan or a cleanup without the MacSweep app. It sends
+  categories, sizes and opaque IDs, never paths or file names. You review the
+  real files in Terminal or the app before anything is removed.
+
+### Fixed
+
+- Opening MacSweep no longer marks a cleanup running in another MacSweep process
+  as interrupted.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

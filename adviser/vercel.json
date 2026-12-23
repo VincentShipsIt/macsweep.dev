@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "prisma generate && prisma migrate deploy && bun prisma/seed.ts && next build",
+  "crons": [{ "path": "/api/purge", "schedule": "17 4 * * *" }],
+  "git": { "deploymentEnabled": { "master": true, "*": false } }
+}

@@ -227,3 +227,43 @@ struct HostedHelperTests {
         #expect(!HelperCommand.printable("a\u{1B}[2Kb\nc\r").contains { $0 == "\u{1B}" || $0.isNewline })
     }
 }
+
+/// The real client against a running adviser. `adviser/e2e/helper.ts` starts it.
+struct HostedHelperLiveTests {
+    static let server = ProcessInfo.processInfo.environment["MACSWEEP_ADVISER_URL"]
+
+    @Test(.enabled(if: server != nil), .timeLimit(.minutes(1)))
+    func pairsScansCleansAndUnpairs() async throws {
+        let server = try #require(Self.server.flatMap(URL.init(string:)))
+        let cookie = try #require(ProcessInfo.processInfo.environment["MACSWEEP_ADVISER_COOKIE"])
+        let fixture = try Fixture()
+        fixture.credentials.value = nil
+        fixture.helper.transport = HelperClient.session
+
+        try await fixture.helper.pair(server: server, name: "Live test") { _, code in
+            for (method, path, body) in [
+                ("GET", "api/auth/device?user_code=\(code)", nil),
+                ("POST", "api/auth/device/approve", #"{"userCode":"\#(code)"}"#)
+            ] {
+                var request = URLRequest(url: URL(string: "\(server.absoluteString)/\(path)")!)
+                request.httpMethod = method
+                request.httpBody = body.map { Data($0.utf8) }
+                request.httpShouldHandleCookies = false
+                request.setValue(cookie, forHTTPHeaderField: "Cookie")
+                request.setValue(server.absoluteString, forHTTPHeaderField: "Origin")
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let status = try? await (URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode
+                #expect(status == 200)
+            }
+        }
+        fixture.credentials.value?.expiresAt = .distantPast // makes the first round refresh
+        var handled = 0
+        for _ in 0..<100 where handled < 2 {
+            if try await fixture.helper.runOnce(approve: { $0.items.count == 1 }) { handled += 1 }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        #expect(fixture.remaining == ["SECRET-a", "SECRET-b"])
+        #expect(try await fixture.helper.unpair())
+        #expect(fixture.credentials.value == nil)
+    }
+}
