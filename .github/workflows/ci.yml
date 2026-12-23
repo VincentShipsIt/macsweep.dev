@@ -14,10 +14,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Test jobs run on Intel while GitHub's arm64 macOS runners are short of capacity
+# (#335). Move them back to macos-26 once arm64 jobs get runners again. Release,
+# DMG and fresh-install jobs stay on arm64.
 jobs:
   build-and-test:
     name: Build & Test
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -97,7 +100,7 @@ jobs:
   # All fixtures are self-created under $TMPDIR; no user directory is modified.
   e2e-smoke:
     name: E2E Smoke
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -109,7 +112,7 @@ jobs:
   # renders are review aids, not a gate, and the compile is expensive.
   visual-snapshots:
     name: Visual Snapshots
-    runs-on: macos-26
+    runs-on: macos-26-intel
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
