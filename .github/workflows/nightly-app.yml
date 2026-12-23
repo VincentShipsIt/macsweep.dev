@@ -64,7 +64,9 @@ jobs:
     name: Build & publish nightly
     needs: changes
     if: needs.changes.outputs.should_build == 'true'
-    runs-on: macos-26
+    # Intel while arm64 macOS runners are short of capacity (#335). The app stays
+    # universal; the export step checks that.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     environment: nightly
     permissions:
@@ -252,6 +254,11 @@ jobs:
           }
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_INFO")" == "dev.macsweep.app" ]] || {
             echo "::error::CFBundleIdentifier changed from dev.macsweep.app"
+            exit 1
+          }
+
+          lipo "$APP/Contents/MacOS/MacSweep" -verify_arch arm64 x86_64 || {
+            echo "::error::Nightly app is not universal (arm64 + x86_64)"
             exit 1
           }
 
