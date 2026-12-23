@@ -1,0 +1,42 @@
+name: Adviser
+
+on:
+  push:
+    branches: [master]
+    paths: ["adviser/**", ".github/workflows/adviser.yml"]
+  pull_request:
+    paths: ["adviser/**", ".github/workflows/adviser.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adviser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Adviser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: adviser
+    env:
+      ADVISER_ORIGIN: http://localhost:3040
+      BETTER_AUTH_SECRET: build-only-value-that-signs-nothing
+      DATABASE_URL: postgresql://localhost/unused
+      GITHUB_CLIENT_ID: ci
+      GITHUB_CLIENT_SECRET: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build
+      - name: Put the runner's Postgres tools on PATH
+        run: ls -d /usr/lib/postgresql/*/bin | tail -1 >> "$GITHUB_PATH"
+      - run: bun run test
+      - run: bun run e2e

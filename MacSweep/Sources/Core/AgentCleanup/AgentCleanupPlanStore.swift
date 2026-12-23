@@ -147,12 +147,40 @@ public struct AgentCleanupPlanStore: Sendable {
         }
     }
 
-    /// A plan still running when the app launches was cut off by a quit or
-    /// crash. It must not run again, so it is closed as failed.
+    /// Held for as long as a cleanup runs. The system drops it if the process
+    /// dies, which is how a cut-off run is told from one in another process.
+    func holdRun(id: UUID) throws -> FileHandle {
+        let descriptor = open(runLockURL(for: id).path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw AgentCleanupPlanError.storage(String(cString: strerror(errno))) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            throw AgentCleanupPlanError.notApprovable(.running)
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    func releaseRun(id: UUID, _ handle: FileHandle) {
+        try? FileManager.default.removeItem(at: runLockURL(for: id))
+        try? handle.close()
+    }
+
+    private func isRunning(_ id: UUID) -> Bool {
+        let descriptor = open(runLockURL(for: id).path, O_RDWR | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return flock(descriptor, LOCK_EX | LOCK_NB) != 0
+    }
+
+    private func runLockURL(for id: UUID) -> URL {
+        directory.appending(path: "\(id.uuidString).run", directoryHint: .notDirectory)
+    }
+
+    /// A plan marked running that no process is working on was cut off by a quit
+    /// or crash. It must not run again, so it is closed as failed.
     func closeInterruptedRuns(now: Date = Date()) throws {
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         try withLock {
-            for var plan in plans() where plan.state == .running {
+            for var plan in plans() where plan.state == .running && !isRunning(plan.id) {
                 plan.state = .failed
                 plan.finishedAt = now
                 plan.receipt = AgentCleanupReceipt(

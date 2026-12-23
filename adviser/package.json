@@ -1,0 +1,33 @@
+{
+  "name": "macsweep-adviser",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "typecheck": "prisma generate && next typegen && tsc --noEmit",
+    "test": "tests/with-postgres.sh bash -c 'bunx prisma migrate deploy && bun test ./tests'",
+    "e2e": "tests/with-postgres.sh e2e/run.sh"
+  },
+  "dependencies": {
+    "@better-auth/cimd": "^1.7.31",
+    "@better-auth/mcp": "^1.7.31",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "better-auth": "^1.7.31",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "prisma": "7.10.1",
+    "typescript": "^7.1.2"
+  }
+}

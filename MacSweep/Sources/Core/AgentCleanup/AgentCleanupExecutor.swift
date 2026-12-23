@@ -64,6 +64,8 @@ struct AgentCleanupExecutor: Sendable {
     /// Throws only when nothing was cleaned because the plan was no longer open,
     /// or when the receipt could not be saved.
     func execute(_ review: AgentCleanupReview) async throws -> (plan: AgentCleanupPlan, result: CleanupResult?) {
+        let run = try store.holdRun(id: review.plan.id)
+        defer { store.releaseRun(id: review.plan.id, run) }
         try store.begin(id: review.plan.id)
 
         let planned = Dictionary(review.plan.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
