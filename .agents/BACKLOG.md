@@ -1,5 +1,10 @@
 # MacSweep Backlog — Consolidated Implementation Brief
 
+> **Historical, do not plan from this file.** Superseded by v1.3.0 (2026-12-21).
+> Every issue it lists is closed except #26. Current work lives in
+> [GitHub issues](https://github.com/VincentShipsIt/macsweep.dev/issues), and shipped
+> changes in [CHANGELOG.md](../CHANGELOG.md).
+
 Status date: 2026-07-08
 Source: historical backlog retained for issue context. The open-PR merge instructions below are superseded: PRs #73, #74, and #75 have already merged, master is at `83bf12f`, and the current UI/chrome contract lives in `.agents/UI-FIX-BRIEF-2026-07-08.md`.
 Audience: implementing agents needing historical issue context. Verify every item against current master before acting.
