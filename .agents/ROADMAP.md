@@ -1,5 +1,10 @@
 # MacSweep v0.1.0 Roadmap
 
+> **Historical, do not plan from this file.** Superseded by v1.3.0 (2026-12-21).
+> Every issue it lists is closed except #26. Current work lives in
+> [GitHub issues](https://github.com/VincentShipsIt/macsweep.dev/issues), and shipped
+> changes in [CHANGELOG.md](../CHANGELOG.md).
+
 Status date: 2026-06-17
 
 ## Release Intent

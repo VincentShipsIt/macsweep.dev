@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Trash Bins now counts trash on external drives in its summary, so the list
+  loads when only an external drive has items in its trash.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

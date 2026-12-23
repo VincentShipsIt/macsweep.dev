@@ -62,27 +62,12 @@ struct TrashBinsModule: ScanModule {
     private func scanVolumeTrashBins() async throws -> [CleanupItem] {
         var items: [CleanupItem] = []
 
-        // Get mounted volumes
-        let volumeURLs = FileManager.default.mountedVolumeURLs(
-            includingResourceValuesForKeys: [.volumeNameKey, .volumeIsRemovableKey],
-            options: [.skipHiddenVolumes]
-        ) ?? []
-
-        for volumeURL in volumeURLs {
-            // Skip the boot volume (already covered by user trash)
-            if volumeURL.path == "/" { continue }
-
-            // Check for .Trashes directory on volume
-            let trashPath = volumeURL.appending(path: ".Trashes")
-            guard ScanFileSystem.exists(atPath: trashPath.path) else { continue }
+        for volumeURL in Self.mountedVolumes() {
+            guard let userTrashPath = Self.userTrash(onVolume: volumeURL) else { continue }
 
             // Get volume name
             let volumeName = (try? volumeURL.scanResourceValues(forKeys: [.volumeNameKey]))?.volumeName
                 ?? volumeURL.lastPathComponent
-
-            // Look for user-specific trash folder (named by UID)
-            let uid = getuid()
-            let userTrashPath = trashPath.appending(path: "\(uid)")
 
             items.append(contentsOf: try await scanTrashBin(
                 at: userTrashPath,
@@ -91,6 +76,21 @@ struct TrashBinsModule: ScanModule {
         }
 
         return items
+    }
+
+    static func mountedVolumes() -> [URL] {
+        FileManager.default.mountedVolumeURLs(
+            includingResourceValuesForKeys: [.volumeNameKey, .volumeIsRemovableKey],
+            options: [.skipHiddenVolumes]
+        ) ?? []
+    }
+
+    /// This user's trash folder (named by UID) on a mounted volume. Nil for the
+    /// boot volume, which `~/.Trash` already covers, and for volumes without one.
+    static func userTrash(onVolume volumeURL: URL) -> URL? {
+        guard volumeURL.path != "/" else { return nil }
+        let trash = volumeURL.appending(path: ".Trashes").appending(path: "\(getuid())")
+        return ScanFileSystem.exists(atPath: trash.path) ? trash : nil
     }
 
     func clean(items: [CleanupItem], dryRun: Bool) async throws -> CleanupResult {
@@ -160,25 +160,32 @@ struct TrashSummary {
         totalSize.formattedFileSize
     }
 
-    static func current() async -> TrashSummary {
-        let userTrash = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash")
+    static func current(
+        userTrash: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Trash"),
+        volumes: [URL] = TrashBinsModule.mountedVolumes()
+    ) async -> TrashSummary {
+        let user = await measure(userTrash)
+        var volumeSize: Int64 = 0
+        var volumeCount = 0
 
-        var userSize: Int64 = 0
-        var userCount = 0
-
-        if let contents = try? ScanFileSystem.contentsOfDirectory(atPath: userTrash.path) {
-            userCount = contents.count
-            userSize = (try? await DiskAnalyzer.directorySize(at: userTrash)) ?? 0
+        for volume in volumes {
+            guard let trash = TrashBinsModule.userTrash(onVolume: volume) else { continue }
+            let measured = await measure(trash)
+            volumeSize += measured.size
+            volumeCount += measured.count
         }
 
-        // TODO: Count volume trash
-
         return TrashSummary(
-            userTrashSize: userSize,
-            userTrashCount: userCount,
-            volumeTrashSize: 0,
-            volumeTrashCount: 0
+            userTrashSize: user.size,
+            userTrashCount: user.count,
+            volumeTrashSize: volumeSize,
+            volumeTrashCount: volumeCount
         )
+    }
+
+    private static func measure(_ trash: URL) async -> (size: Int64, count: Int) {
+        guard let contents = try? ScanFileSystem.contentsOfDirectory(atPath: trash.path) else { return (0, 0) }
+        return ((try? await DiskAnalyzer.directorySize(at: trash)) ?? 0, contents.count)
     }
 }
 

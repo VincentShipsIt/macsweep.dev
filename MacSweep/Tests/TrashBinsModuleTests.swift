@@ -52,6 +52,31 @@ struct TrashBinsModuleTests {
         #expect(result.errors.isEmpty)
     }
 
+    @Test func summaryCountsTrashOnOtherVolumes() async throws {
+        let root = try TempTestDirectory(prefix: "VolumeTrash")
+        let userTrash = root.appendingPathComponent("UserTrash")
+        let volume = root.appendingPathComponent("External")
+        let volumeWithoutTrash = root.appendingPathComponent("Empty")
+        let volumeTrash = volume.appendingPathComponent(".Trashes/\(getuid())")
+        let otherUserTrash = volume.appendingPathComponent(".Trashes/other-user")
+        for directory in [userTrash, volumeTrash, otherUserTrash, volumeWithoutTrash] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data(count: 4096).write(to: volumeTrash.appendingPathComponent("a.bin"))
+        try Data(count: 4096).write(to: volumeTrash.appendingPathComponent(".hidden"))
+        try Data(count: 4096).write(to: otherUserTrash.appendingPathComponent("theirs.bin"))
+
+        let summary = await TrashSummary.current(
+            userTrash: userTrash,
+            volumes: [URL(fileURLWithPath: "/"), volume, volumeWithoutTrash]
+        )
+
+        #expect(summary.userTrashCount == 0)
+        #expect(summary.volumeTrashCount == 2)
+        #expect(summary.volumeTrashSize >= 8192)
+        #expect(summary.totalCount == 2)
+    }
+
     private func item(path: String, size: Int64) -> CleanupItem {
         CleanupItem(
             id: UUID(),
