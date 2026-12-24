@@ -7,12 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-24
+
 ### Added
 
 - **`macsweep helper` (`#322`):** Pairs this Mac with the hosted adviser, so an
   assistant can ask for a scan or a cleanup without the MacSweep app. It sends
   categories, sizes and opaque IDs, never paths or file names. You review the
-  real files in Terminal or the app before anything is removed.
+  real files, or the action a tool such as Docker will run, in Terminal or the
+  app before anything is removed.
 
 ### Fixed
 
@@ -311,7 +314,8 @@ Initial public release — a CLI-first native macOS system cleaner.
 - **Homebrew distribution** — build-from-source formula, no Apple Developer account
   or code signing required.
 
-[Unreleased]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.1.4...v1.2.0
 [1.0.8]: https://github.com/VincentShipsIt/macsweep.dev/compare/v1.0.7...v1.0.8
