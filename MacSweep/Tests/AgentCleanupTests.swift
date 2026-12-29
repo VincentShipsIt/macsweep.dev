@@ -465,7 +465,7 @@ struct AgentCleanupApprovalTests {
             initialFullDiskAccess: true, scanEngine: ScanEngine(modules: []),
             assistant: AssistantCoordinator(automaticallyReload: false),
             cleanupPerformanceStore: CleanupPerformanceStore(
-                defaults: UserDefaults(suiteName: "AgentCleanupApprovalTests.\(UUID())")!),
+                defaults: InMemoryDefaults()),
             passiveAuditService: PassiveAuditService(cacheStore: cache, homeDirectory: fixture.root),
             agentCleanupExecutor: { executor },
             diskUsageProvider: { nil })

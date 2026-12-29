@@ -24,13 +24,22 @@ public struct SchedulerConfig: @unchecked Sendable {
     public static let minIntervalDays = 1
     public static let maxIntervalDays = 365
 
+    /// The `dev.macsweep` domain, or a throwaway store in a test process.
+    static var sharedDefaults: UserDefaults {
+        TestProcess.isRunning
+            ? testDefaults
+            : UserDefaults(suiteName: suiteName) ?? .standard
+    }
+
+    private static let testDefaults: UserDefaults = InMemoryDefaults()
+
     private let defaults: UserDefaults
 
     /// - Parameter defaults: injection seam for tests. In production this is `nil`,
     ///   resolving to the shared suite domain (falling back to `.standard` only if
     ///   the suite cannot be opened, which never happens for a valid bundle id).
     public init(defaults: UserDefaults? = nil) {
-        self.defaults = defaults ?? UserDefaults(suiteName: Self.suiteName) ?? .standard
+        self.defaults = defaults ?? Self.sharedDefaults
     }
 
     /// Configured interval in whole days, clamped to `[min, max]`. Falls back to the

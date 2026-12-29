@@ -16,9 +16,7 @@ struct BackgroundAuditTests {
         cachedAge: TimeInterval? = nil, cachedProvider: String? = nil, readyBytes: Int64 = 0,
         body: (inout BackgroundAudit, UserDefaults) async -> Void
     ) async throws {
-        let suite = "macsweep-background-audit-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = InMemoryDefaults()
         let recorder = recorder, start = start
         let cached = cachedAge.map {
             PassiveAuditSnapshot(generatedAt: start - $0, agentProvider: cachedProvider, candidates: [])

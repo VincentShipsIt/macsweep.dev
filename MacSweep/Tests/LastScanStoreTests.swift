@@ -3,22 +3,8 @@ import Testing
 @testable import MacSweepCore
 
 final class LastScanStoreTests {
-    private let currentSuiteName: String
-    private let legacySuiteName: String
-    private let currentDefaults: UserDefaults
-    private let legacyDefaults: UserDefaults
-
-    init() throws {
-        currentSuiteName = "MacSweepLastScanTests-Current-\(UUID().uuidString)"
-        legacySuiteName = "MacSweepLastScanTests-Legacy-\(UUID().uuidString)"
-        currentDefaults = try #require(UserDefaults(suiteName: currentSuiteName))
-        legacyDefaults = try #require(UserDefaults(suiteName: legacySuiteName))
-    }
-
-    deinit {
-        currentDefaults.removePersistentDomain(forName: currentSuiteName)
-        legacyDefaults.removePersistentDomain(forName: legacySuiteName)
-    }
+    private let currentDefaults = InMemoryDefaults()
+    private let legacyDefaults = InMemoryDefaults()
 
     @Test func migratesLegacySummaryDuringInitialization() throws {
         let summary = ScanSummary(

@@ -23,9 +23,7 @@ final class StaleProjectHistory: @unchecked Sendable {
     private static let key = "staleProjectActionHistory"
 
     init(defaults: UserDefaults? = .standard, inMemory: Bool = false) {
-        let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.arguments.contains { $0.contains("PackageTests") }
-        self.defaults = inMemory || testing ? nil : defaults
+        self.defaults = inMemory || TestProcess.isRunning ? nil : defaults
         records = self.defaults?.data(forKey: Self.key).flatMap {
             try? JSONDecoder().decode([StaleProjectActionRecord].self, from: $0)
         } ?? []

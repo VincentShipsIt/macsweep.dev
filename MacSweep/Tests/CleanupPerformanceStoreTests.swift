@@ -3,17 +3,7 @@ import Testing
 @testable import MacSweepCore
 
 final class CleanupPerformanceStoreTests {
-    private let suiteName: String
-    private let defaults: UserDefaults
-
-    init() throws {
-        suiteName = "MacSweepCleanupPerformanceTests-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suiteName))
-    }
-
-    deinit {
-        defaults.removePersistentDomain(forName: suiteName)
-    }
+    private let defaults = InMemoryDefaults()
 
     private func store() -> CleanupPerformanceStore {
         CleanupPerformanceStore(defaults: defaults)

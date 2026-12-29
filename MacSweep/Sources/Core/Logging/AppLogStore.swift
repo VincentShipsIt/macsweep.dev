@@ -85,13 +85,7 @@ final class AppLogStore: @unchecked Sendable {
         category: "logging"
     )
 
-    static let shared: AppLogStore = {
-        let processName = ProcessInfo.processInfo.processName
-        let isTestProcess = processName.contains("PackageTests")
-            || processName.hasSuffix("Tests")
-            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        return AppLogStore(inMemory: isTestProcess)
-    }()
+    static let shared = AppLogStore(inMemory: TestProcess.isRunning)
 
     static let defaultMaxEntries = 5_000
     static let defaultMaxAgeDays = 180

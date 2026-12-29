@@ -42,17 +42,7 @@ final class CleanupHistoryStoreTests {
         }
     }
 
-    private let suiteName: String
-    private let defaults: UserDefaults
-
-    init() throws {
-        suiteName = "MacSweepCleanupHistoryTests-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suiteName))
-    }
-
-    deinit {
-        defaults.removePersistentDomain(forName: suiteName)
-    }
+    private let defaults = InMemoryDefaults()
 
     private func store() -> CleanupHistoryStore {
         CleanupHistoryStore(defaults: defaults)

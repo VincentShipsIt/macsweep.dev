@@ -114,7 +114,7 @@ final class CleanupPerformanceStore: @unchecked Sendable {
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults? = nil) {
-        self.defaults = defaults ?? UserDefaults(suiteName: SchedulerConfig.suiteName) ?? .standard
+        self.defaults = defaults ?? SchedulerConfig.sharedDefaults
     }
 
     var history: [CleanupPerformanceEntry] {

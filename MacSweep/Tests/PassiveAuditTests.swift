@@ -422,9 +422,7 @@ struct PassiveAuditTests {
     }
 
     private func lastScanStore(_ body: (LastScanStore) async throws -> Void) async throws {
-        let suite = "macsweep-audit-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = InMemoryDefaults()
         try await body(LastScanStore(defaults: defaults, legacyDefaults: defaults))
     }
 
