@@ -125,13 +125,7 @@ struct CleanupHistoryRun: Codable, Equatable, Identifiable, Sendable {
 }
 
 final class CleanupHistoryStore: @unchecked Sendable {
-    static let shared: CleanupHistoryStore = {
-        let processName = ProcessInfo.processInfo.processName
-        let isTestProcess = processName.contains("PackageTests")
-            || processName.hasSuffix("Tests")
-            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        return isTestProcess ? CleanupHistoryStore(inMemory: true) : CleanupHistoryStore()
-    }()
+    static let shared = CleanupHistoryStore()
 
     static let historyKey = "cleanupDetailedHistory"
     private static let maxHistoryRuns = 100
@@ -142,7 +136,7 @@ final class CleanupHistoryStore: @unchecked Sendable {
     private var inMemoryHistory: [CleanupHistoryRun]?
 
     init(defaults: UserDefaults? = nil, inMemory: Bool = false) {
-        self.defaults = defaults ?? UserDefaults(suiteName: SchedulerConfig.suiteName) ?? .standard
+        self.defaults = defaults ?? SchedulerConfig.sharedDefaults
         inMemoryHistory = inMemory ? [] : nil
     }
 

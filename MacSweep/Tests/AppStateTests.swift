@@ -10,7 +10,7 @@ struct AppStateTests {
         audit: PassiveAuditService = PassiveAuditService(),
         cleanup: (([CleanupItem], Bool, Bool) async throws -> CleanupResult)? = nil
     ) -> AppState {
-        let defaults = UserDefaults(suiteName: "AppStateTests.\(UUID())")!
+        let defaults = InMemoryDefaults()
         return AppState(
             initialFullDiskAccess: hasAccess, scanEngine: ScanEngine(modules: modules),
             assistant: AssistantCoordinator(automaticallyReload: false),

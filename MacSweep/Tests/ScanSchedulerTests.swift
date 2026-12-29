@@ -7,7 +7,7 @@ import Testing
 struct ScanSchedulerTests {
     private let anchor = Date(timeIntervalSince1970: 1_800_000_000)
     private func config() -> SchedulerConfig {
-        SchedulerConfig(defaults: UserDefaults(suiteName: "ScanSchedulerTests.\(UUID())")!)
+        SchedulerConfig(defaults: InMemoryDefaults())
     }
     private func result(partial: Bool = false, size: Int64 = 200_000_000) -> PartialScanResult {
         PartialScanResult(

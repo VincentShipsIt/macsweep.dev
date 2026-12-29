@@ -14,7 +14,7 @@ class LastScanStore {
     private let legacyDefaults: UserDefaults
 
     init(defaults: UserDefaults? = nil, legacyDefaults: UserDefaults = .standard) {
-        self.defaults = defaults ?? UserDefaults(suiteName: SchedulerConfig.suiteName) ?? .standard
+        self.defaults = defaults ?? SchedulerConfig.sharedDefaults
         self.legacyDefaults = legacyDefaults
         migrateLegacyLastScanIfNeeded()
     }

@@ -4,20 +4,10 @@ import Foundation
 
 /// Coverage for `UpdateChannel`, the Sparkle channel selector behind the
 /// Settings ▸ General "Update channel" picker. Each test runs against an
-/// isolated `UserDefaults` suite so it never touches the real `dev.macsweep`
-/// domain, and tears the suite down in `deinit`.
+/// in-memory store so it never touches the real
+/// `dev.macsweep` domain.
 final class UpdateChannelTests {
-    private let suiteName: String
-    private let defaults: UserDefaults
-
-    init() throws {
-        suiteName = "MacSweepUpdateChannelTests-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suiteName))
-    }
-
-    deinit {
-        defaults.removePersistentDomain(forName: suiteName)
-    }
+    private let defaults = InMemoryDefaults()
 
     // MARK: - Version-derived defaults
 

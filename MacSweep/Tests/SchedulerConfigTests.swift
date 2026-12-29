@@ -4,20 +4,10 @@ import Foundation
 
 /// Coverage for `SchedulerConfig`, the shared interval/next-scan store that bridges
 /// the GUI scheduler and the `macsweep schedule` CLI. Each test runs against an
-/// isolated `UserDefaults` suite (unique name per test) so it never touches the real
-/// `dev.macsweep` domain, and tears the suite down in `deinit`.
+/// in-memory store so it never touches the real
+/// `dev.macsweep` domain.
 final class SchedulerConfigTests {
-    private let suiteName: String
-    private let defaults: UserDefaults
-
-    init() throws {
-        suiteName = "MacSweepSchedulerTests-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suiteName))
-    }
-
-    deinit {
-        defaults.removePersistentDomain(forName: suiteName)
-    }
+    private let defaults = InMemoryDefaults()
 
     private func config() -> SchedulerConfig { SchedulerConfig(defaults: defaults) }
 
