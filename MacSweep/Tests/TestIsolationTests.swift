@@ -25,7 +25,8 @@ struct TestIsolationTests {
         #expect(defaults.data(forKey: SchedulerConfig.lastScanKey) != nil)
         #expect(SchedulerConfig(defaults: defaults).intervalDays == 9)
         let log = AppLogStore.shared
-        log.record(AppLogEvent(category: .scan, level: .notice, message: "test-isolation"))
-        #expect((try? String(contentsOf: log.fileURL, encoding: .utf8))?.contains("test-isolation") != true)
+        let marker = "test-isolation-\(UUID())"
+        log.record(AppLogEvent(category: .scan, level: .notice, message: marker))
+        #expect((try? String(contentsOf: log.fileURL, encoding: .utf8))?.contains(marker) != true)
     }
 }
