@@ -128,6 +128,31 @@ public struct AuditCandidate: Identifiable, Codable, Hashable, Sendable {
 }
 
 extension AuditCandidate {
+    /// "Ready" promises that the Queue can clean this now, so it has to pass the checks cleanup runs.
+    /// Anything else moves to review with the reason.
+    func verifyingReadiness(with checker: SafetyChecker) -> AuditCandidate {
+        guard tier == .readyToClean else { return self }
+        guard let item = toCleanupItem() else {
+            return needingReview(detail: protectedReason ?? "\(detail) Clean it from its own screen.")
+        }
+        if PackageManagerModule.overlapsCache(item.path) {
+            return needingReview(
+                detail: "Clean this from Package Managers, which first checks that no install is using it.",
+                feature: .devTools)
+        }
+        let validation = checker.validateForCleanup(item)
+        return validation.isSafe ? self : needingReview(detail: validation.reason ?? "MacSweep keeps this item.")
+    }
+
+    private func needingReview(detail: String, feature: Feature? = nil) -> AuditCandidate {
+        AuditCandidate(
+            id: id, path: path, title: title, detail: detail, category: category, sizeBytes: sizeBytes,
+            tier: .needsReview, origin: origin, moduleID: moduleID, moduleName: moduleName,
+            destinationFeature: feature?.rawValue ?? destinationFeature,
+            regeneratesAutomatically: regeneratesAutomatically, isDirectory: isDirectory,
+            lastModified: lastModified, protectedReason: detail)
+    }
+
     /// Converts a cleanable candidate into a `CleanupItem` routed through `ScanEngine`.
     /// Agent-discovered or watchlist-targeted items route through `assistant-watchlist`
     /// so they move to Trash and pass live `SafetyChecker` + `DeletionGuard` checks.
@@ -155,12 +180,38 @@ extension AuditCandidate {
     }
 }
 
+/// Findings of one kind, shown as a single row when there are many of them.
+struct AuditCandidateGroup: Identifiable {
+    static let minimumCount = 6
+
+    let title: String
+    let candidates: [AuditCandidate]
+
+    var id: String { title }
+    var bytes: Int64 { candidates.reduce(0) { $0 + $1.sizeBytes } }
+    var isCollapsed: Bool { candidates.count >= Self.minimumCount }
+
+    /// Biggest group first. Small groups are split, so each of their findings keeps its own row.
+    static func groups(of candidates: [AuditCandidate]) -> [AuditCandidateGroup] {
+        Dictionary(grouping: candidates) { $0.moduleName ?? $0.category }
+            .flatMap { title, members -> [AuditCandidateGroup] in
+                let group = AuditCandidateGroup(title: title, candidates: members)
+                return group.isCollapsed
+                    ? [group]
+                    : members.map { AuditCandidateGroup(title: $0.id.uuidString, candidates: [$0]) }
+            }
+            .sorted { $0.bytes == $1.bytes ? $0.title < $1.title : $0.bytes > $1.bytes }
+    }
+}
+
 /// Persisted snapshot of MacSweep's latest passive disk audit.
 /// Loaded immediately on app open and served by `macsweep audit` / `macsweep mcp`.
 public struct PassiveAuditSnapshot: Codable, Sendable, Equatable {
     /// 2: candidates carry `moduleName`. Version 1 caches are discarded because without it a
     /// cloud "Local Copy" item could be deleted instead of evicted.
-    public static let currentSchemaVersion = 2
+    /// 3: temporary files and findings that cleanup refuses are no longer ready. Older caches
+    /// still list them as ready, so they are discarded.
+    public static let currentSchemaVersion = 3
 
     public let schemaVersion: Int
     public let generatedAt: Date

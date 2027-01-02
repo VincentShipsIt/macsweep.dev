@@ -311,6 +311,25 @@ struct SnapshotRenderer {
         ]
     }
 
+    static func sampleTemporaryFiles() -> [AuditCandidate] {
+        (1...12).map { index in
+            AuditCandidate(
+                path: "/private/var/folders/xx/T/render-\(index).mp4",
+                title: "render-\(index).mp4",
+                detail: SystemCacheModule.temporaryReviewReason,
+                category: "System Caches",
+                sizeBytes: 200_000_000,
+                tier: .needsReview,
+                origin: .deterministic,
+                moduleID: "system-cache",
+                moduleName: "System Caches - Temporary Files",
+                destinationFeature: Feature.systemJunk.rawValue,
+                isDirectory: false,
+                protectedReason: SystemCacheModule.temporaryReviewReason
+            )
+        }
+    }
+
     static func sampleAuditSnapshot() -> PassiveAuditSnapshot {
         PassiveAuditSnapshot(
             generatedAt: Date().addingTimeInterval(-900),
@@ -318,8 +337,8 @@ struct SnapshotRenderer {
             diskTotalBytes: 2_000_000_000_000,
             diskFreeBytes: 412_000_000_000,
             agentProvider: "Claude CLI",
-            agentSummary: "14.4 GB of safe regenerable caches ready to clean and 38.6 GB of local AI weights & stale builds queued for review.",
-            candidates: [
+            agentSummary: "14.4 GB of safe regenerable caches ready to clean and 41.0 GB of local AI weights & temporary files queued for review.",
+            candidates: sampleTemporaryFiles() + [
                 AuditCandidate(
                     path: "/Users/you/Library/Caches/ms-playwright",
                     title: "Playwright Browser Binaries",
@@ -344,14 +363,15 @@ struct SnapshotRenderer {
                     regeneratesAutomatically: true
                 ),
                 AuditCandidate(
-                    path: "/Users/you/.npm/_cacache",
-                    title: "npm Package Cache",
-                    detail: "Cached package tarballs — regenerates automatically on install.",
-                    category: "Package Manager",
+                    path: "/Users/you/Library/Caches/com.example.editor",
+                    title: "Editor Cache",
+                    detail: "Regenerable project index and preview cache.",
+                    category: "System Caches",
                     sizeBytes: 6_900_000_000,
                     tier: .readyToClean,
-                    origin: .agentDiscovery,
-                    moduleID: "ai-analysis",
+                    origin: .deterministic,
+                    moduleID: "system-cache",
+                    destinationFeature: Feature.systemJunk.rawValue,
                     regeneratesAutomatically: true
                 ),
                 AuditCandidate(

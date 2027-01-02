@@ -124,7 +124,7 @@ public actor MacSweepHeadlessService {
         let recommendedIDs = smartCareSummary.recommendedCleanupItemIDs
         let selectedItems = request.smartCare
             ? items.filter { recommendedIDs.contains($0.id) }
-            : items
+            : items.filter(\.isSelectedByDefault)
 
         let findings = items.map { item in
             HeadlessFinding(

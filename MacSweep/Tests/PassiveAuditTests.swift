@@ -205,6 +205,53 @@ struct PassiveAuditTests {
             tier: .needsReview, origin: .deterministic, moduleID: module, moduleName: moduleName)
     }
 
+    private func ready(_ path: String, module: String, size: Int64 = 1_024, name: String? = nil) -> AuditCandidate {
+        AuditCandidate(
+            path: path, title: "Title", detail: "Detail", category: "Other", sizeBytes: size,
+            tier: .readyToClean, origin: .deterministic, moduleID: module, moduleName: name)
+    }
+
+    @Test func readyFindingsMustPassTheCleanupChecks() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let checker = SafetyChecker(userRules: UserProtectionRules(
+            ignoreContents: "", protectContents: "", homeURL: FileManager.default.homeDirectoryForCurrentUser))
+        let cache = ready(home + "/Library/Caches/com.example.app", module: "system-cache")
+        #expect(cache.verifyingReadiness(with: checker).tier == .readyToClean)
+
+        for path in ["/.bun/install/cache", "/.cargo/registry"] {
+            let package = ready(home + path, module: "ai-analysis").verifyingReadiness(with: checker)
+            #expect(package.tier == .needsReview)
+            #expect(package.detail.contains("Package Managers"))
+            #expect(package.destinationFeature == Feature.devTools.rawValue)
+            #expect(!package.isDirectlyCleanable)
+        }
+        // The Queue has no way to clean this module, and never cleans a protected path.
+        #expect(ready(home + "/x", module: "package-managers").verifyingReadiness(with: checker).tier == .needsReview)
+        #expect(ready(home + "/.ssh", module: "system-cache").verifyingReadiness(with: checker).tier == .needsReview)
+    }
+
+    @Test func oneCleanTakesOnlyWhatTheLimitAllows() {
+        var limits = DeletionGuard()
+        limits.maxTotalSize = 100
+        func sizes(_ values: [Int64]) -> [Int64] {
+            limits.batch(from: values.map { ready("/c/\($0)", module: "system-cache", size: $0) }).map(\.sizeBytes)
+        }
+        #expect(sizes([10, 20, 30]) == [30, 20, 10])
+        #expect(sizes([150, 60, 50, 25]) == [60, 25])
+        #expect(sizes([150, 95]) == [95])
+        #expect(sizes([150]).isEmpty)
+        #expect(sizes([]).isEmpty)
+    }
+
+    @Test func manyFindingsOfOneKindShareARow() {
+        let many = (0..<8).map { ready("/t/\($0)", module: "system-cache", size: 10, name: "Temporary Files") }
+        let few = (0..<2).map { ready("/c/\($0)", module: "system-cache", size: 50, name: "User Caches") }
+        let groups = AuditCandidateGroup.groups(of: many + few)
+        #expect(groups.map(\.candidates.count) == [8, 1, 1])
+        #expect(groups.map(\.isCollapsed) == [true, false, false])
+        #expect(Set(groups.map(\.id)).count == 3)
+    }
+
     @Test func claudeRunsWithoutToolsOrUserMCPServers() throws {
         let arguments = AutonomousDiskAuditor.claudeArguments(prompt: "PROMPT")
         let tools = try #require(arguments.firstIndex(of: "--tools"))
@@ -466,11 +513,11 @@ struct PassiveAuditTests {
         #expect(candidate("/tmp/a").toCleanupItem()?.moduleName == "Title")
     }
 
-    @Test func cacheWrittenBeforeModuleNamesWereStoredIsDiscarded() throws {
+    @Test(arguments: [1, 2]) func cacheWrittenUnderOlderRulesIsDiscarded(schemaVersion: Int) throws {
         let temp = try TempTestDirectory(prefix: "macsweep-old-cache")
         let store = PassiveAuditCacheStore(fileURL: temp.url.appending(path: "audit-cache.json"))
         try store.save(PassiveAuditSnapshot(
-            schemaVersion: 1, candidates: [candidate("/tmp/a", module: "cloud-cleanup")]))
+            schemaVersion: schemaVersion, candidates: [candidate("/tmp/a", module: "cloud-cleanup")]))
         #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
         #expect(store.load() == nil)
     }

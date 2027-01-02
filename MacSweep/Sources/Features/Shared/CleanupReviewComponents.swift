@@ -340,9 +340,10 @@ private struct CleanupReviewSheet: View {
     }
 
     private var largeCleanupWarning: String {
-        "Large cleanup: this selection exceeds MacSweep's "
-            + "\(DeletionGuard().confirmationThreshold.formattedFileSize) confirmation threshold. "
-            + "The \(DeletionGuard().maxTotalSize.formattedFileSize) hard cap still applies at execution."
+        let limits = DeletionGuard.fromPreferences()
+        return "Large cleanup: this selection exceeds MacSweep's "
+            + "\(limits.confirmationThreshold.formattedFileSize) confirmation threshold. "
+            + "A single clean can't remove more than \(limits.maxTotalSize.formattedFileSize)."
     }
 
     private func reviewSection<Content: View>(

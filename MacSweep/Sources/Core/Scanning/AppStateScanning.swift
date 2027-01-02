@@ -10,7 +10,7 @@ extension AppState {
         if modules == nil || Set(modules ?? []).isSuperset(of: SmartCareDefaults.moduleIDs) {
             selectedItems = summary.recommendedCleanupItemIDs
         } else {
-            selectedItems = Set(scanResults.map(\.id))
+            selectedItems = Set(scanResults.filter(\.isSelectedByDefault).map(\.id))
         }
     }
 

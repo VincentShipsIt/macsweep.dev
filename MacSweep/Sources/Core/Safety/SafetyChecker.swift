@@ -976,6 +976,20 @@ struct DeletionGuard {
     /// Dry-run by default
     var dryRunDefault: Bool = true
 
+    /// The selected findings one run can clean, biggest first. Audited sizes are older than the
+    /// live measurement that enforces the limit, so a tenth of it stays free for growth.
+    func batch(from candidates: [AuditCandidate]) -> [AuditCandidate] {
+        let sorted = candidates.sorted { $0.sizeBytes > $1.sizeBytes }
+        var remaining = maxTotalSize - maxTotalSize / 10
+        let fitting = sorted.filter { candidate in
+            guard candidate.sizeBytes <= remaining else { return false }
+            remaining -= candidate.sizeBytes
+            return true
+        }
+        guard fitting.isEmpty else { return fitting }
+        return sorted.first { $0.sizeBytes <= maxTotalSize }.map { [$0] } ?? []
+    }
+
     func preflightCheck(
         items: [CleanupItem],
         fileManager: FileManager = .default

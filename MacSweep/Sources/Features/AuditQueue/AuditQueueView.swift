@@ -35,6 +35,11 @@ struct AuditQueueView: View {
         selectedReadyCandidates.reduce(0) { $0 + $1.sizeBytes }
     }
 
+    /// What the next clean removes: as much of the selection as the size limit allows.
+    private var nextBatch: [AuditCandidate] {
+        DeletionGuard.fromPreferences().batch(from: selectedReadyCandidates)
+    }
+
     private var reviewCandidates: [AuditCandidate] {
         activeSnapshot?.reviewCandidates ?? []
     }
@@ -178,12 +183,21 @@ struct AuditQueueView: View {
                 }
 
                 if !snapshot.warnings.isEmpty {
-                    StatusMessageRow(
-                        icon: "info.circle",
-                        tint: .orange,
-                        title: "Partial Audit Coverage (\(snapshot.warnings.count))",
-                        detail: snapshot.warnings.prefix(2).joined(separator: " • ")
-                    )
+                    DisclosureGroup {
+                        ForEach(snapshot.warnings, id: \.self) { warning in
+                            Text(warning)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    } label: {
+                        StatusMessageRow(
+                            icon: "info.circle",
+                            tint: .orange,
+                            title: "Not fully checked (\(snapshot.warnings.count))",
+                            detail: snapshot.warnings[0]
+                        )
+                    }
                 }
             }
 
@@ -193,8 +207,16 @@ struct AuditQueueView: View {
 
             if !readyCandidates.isEmpty {
                 Section {
-                    ForEach(readyCandidates) { candidate in
-                        readyRow(candidate)
+                    ForEach(AuditCandidateGroup.groups(of: readyCandidates)) { group in
+                        if group.isCollapsed {
+                            DisclosureGroup {
+                                ForEach(group.candidates) { readyRow($0) }
+                            } label: {
+                                readyGroupRow(group)
+                            }
+                        } else {
+                            ForEach(group.candidates) { readyRow($0) }
+                        }
                     }
                 } header: {
                     HStack {
@@ -210,8 +232,16 @@ struct AuditQueueView: View {
 
             if !reviewCandidates.isEmpty {
                 Section {
-                    ForEach(reviewCandidates) { candidate in
-                        reviewRow(candidate)
+                    ForEach(AuditCandidateGroup.groups(of: reviewCandidates)) { group in
+                        if group.isCollapsed {
+                            DisclosureGroup {
+                                ForEach(group.candidates) { reviewRow($0) }
+                            } label: {
+                                groupLabel(group)
+                            }
+                        } else {
+                            ForEach(group.candidates) { reviewRow($0) }
+                        }
                     }
                 } header: {
                     HStack {
@@ -298,22 +328,82 @@ struct AuditQueueView: View {
                 Spacer(minLength: 12)
 
                 if !selectedReadyCandidates.isEmpty {
-                    Button {
-                        pendingCandidatesToClean = selectedReadyCandidates
-                        showingCleanupReview = true
-                    } label: {
-                        Label("Clean Ready (\(selectedReadyBytes.formattedFileSize))", systemImage: "trash")
-                    }
-                    .glassButton(prominent: true)
-                    .tint(.green)
-                    .disabled(appState.isAuditing)
+                    cleanReadyButton
                 }
             }
         }
         .padding(.vertical, 6)
     }
 
+    private var cleanReadyButton: some View {
+        let batch = nextBatch
+        let batchBytes = batch.reduce(0) { $0 + $1.sizeBytes }
+        let limit = DeletionGuard.fromPreferences().maxTotalSize.formattedFileSize
+        return VStack(alignment: .trailing, spacing: 6) {
+            Button {
+                pendingCandidatesToClean = batch
+                showingCleanupReview = true
+            } label: {
+                Label("Clean Ready (\(batchBytes.formattedFileSize))", systemImage: "trash")
+            }
+            .glassButton(prominent: true)
+            .tint(.green)
+            .disabled(appState.isAuditing || batch.isEmpty)
+
+            if batch.count < selectedReadyCandidates.count {
+                Text(batch.isEmpty
+                    ? "Every selected item is over your \(limit) limit. Raise Max delete size in Settings > Safety."
+                    : "One clean is limited to \(limit). "
+                        + "The other \((selectedReadyBytes - batchBytes).formattedFileSize) stays here for the next one.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 220, alignment: .trailing)
+            }
+        }
+    }
+
     // MARK: - Rows
+
+    private func readyGroupRow(_ group: AuditCandidateGroup) -> some View {
+        let ids = Set(group.candidates.map(\.id))
+        let isSelected = deselectedReadyIDs.isDisjoint(with: ids)
+        return HStack(spacing: 12) {
+            Button {
+                if isSelected {
+                    deselectedReadyIDs.formUnion(ids)
+                } else {
+                    deselectedReadyIDs.subtract(ids)
+                }
+            } label: {
+                Image(systemName: isSelected
+                    ? "checkmark.circle.fill" : ids.isSubset(of: deselectedReadyIDs) ? "circle" : "minus.circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isSelected ? "Deselect all \(group.title)" : "Select all \(group.title)")
+
+            groupLabel(group)
+        }
+    }
+
+    private func groupLabel(_ group: AuditCandidateGroup) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.title)
+                    .font(.subheadline.weight(.medium))
+                Text("\(group.candidates.count) items")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Text(group.bytes.formattedFileSize)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+        }
+        .padding(.vertical, 4)
+    }
 
     private func readyRow(_ candidate: AuditCandidate) -> some View {
         let isSelected = !deselectedReadyIDs.contains(candidate.id)

@@ -82,6 +82,9 @@ public struct PassiveAuditService: Sendable {
             candidates: Self.excludingUserRuled(snapshot.candidates, rules: rules), warnings: warnings)
     }
 
+    static let missingAccessWarning = "Full Disk Access is off for the app that ran this audit, so Trash, Mail, "
+        + "Safari and some other folders were not checked. Turn it on in System Settings > Privacy & Security."
+
     private static let unreadableRulesWarning = "Protection rules could not be read, so protected paths may be listed:"
 
     static func canServe(
@@ -115,6 +118,8 @@ public struct PassiveAuditService: Sendable {
         warnings.append(contentsOf: resolvedCache.errors)
         warnings.append(contentsOf: resolvedDoctor.issues)
         warnings.append(contentsOf: resolvedSnapshots.issues)
+
+        if !warnings.isEmpty, !FullDiskAccess.hasAccess { warnings.insert(Self.missingAccessWarning, at: 0) }
 
         var candidates: [AuditCandidate] = []
         var seenPaths = Set<String>()
@@ -219,7 +224,10 @@ public struct PassiveAuditService: Sendable {
 
         // Loaded after the scans so a rule added while they ran still applies.
         let userRules = UserProtectionRules.load(homeURL: homeDirectory)
-        let sortedCandidates = Self.excludingUserRuled(candidates, rules: userRules).sorted { lhs, rhs in
+        let checker = SafetyChecker(userRules: userRules)
+        let verified = Self.excludingUserRuled(candidates, rules: userRules)
+            .map { $0.verifyingReadiness(with: checker) }
+        let sortedCandidates = verified.sorted { lhs, rhs in
             if lhs.tier != rhs.tier {
                 let order: [AuditTier] = [.readyToClean, .needsReview, .environment]
                 return (order.firstIndex(of: lhs.tier) ?? 9) < (order.firstIndex(of: rhs.tier) ?? 9)
