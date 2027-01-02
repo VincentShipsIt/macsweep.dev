@@ -129,6 +129,16 @@ final class SystemCacheModuleTests {
             "System Caches - Temporary Files", "System Caches - System Cache", "System Caches - Scratch Files"
         ])
         #expect(temporary.allSatisfy { $0.path.lastPathComponent == "old-cache.bin" })
+        #expect(temporary.filter { $0.cleanupReviewReason == nil }.map(\.moduleName) == ["System Caches - System Cache"])
+        #expect(temporary.filter(\.isSelectedByDefault).map(\.moduleName) == ["System Caches - System Cache"])
+    }
+
+    @Test func onlyKnownToolCachesSkipReviewInTheTemporaryFolder() {
+        #expect(SystemCacheModule.reviewReason(forTemporaryItem: "node-compile-cache") == nil)
+        #expect(SystemCacheModule.reviewReason(forTemporaryItem: "playwright-transform-cache-501") == nil)
+        for name in ["final-cut.mp4", "tmp.ULNPG265h9", "metro-notes", "client-work"] {
+            #expect(SystemCacheModule.reviewReason(forTemporaryItem: name) != nil)
+        }
     }
 
     @Test func failedDirectoryAndBrokenEntryPreserveHealthyCategoryFindings() async throws {

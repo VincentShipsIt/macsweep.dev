@@ -5,6 +5,19 @@ struct SystemCacheModule: ScanModule {
     static let cleanupReviewReason = "Removes selected cache, log, crash-report, or saved-state data permanently. "
         + "Caches may rebuild; saved window state may be lost."
 
+    /// Programs and people also keep unfinished work in the temporary folder, and cleaning it is permanent.
+    static let temporaryReviewReason = "Temporary files can be unfinished work with no other copy, "
+        + "and cleaning them is permanent. Check them first."
+
+    /// Tool caches that rebuild themselves, so they need no review inside the temporary folder.
+    private static let rebuildableTemporaryPrefixes = [
+        "metro-cache", "metro-file-map", "node-compile-cache", "playwright-transform-cache", "swc-node", "v8-compile-cache"
+    ]
+
+    static func reviewReason(forTemporaryItem name: String) -> String? {
+        rebuildableTemporaryPrefixes.contains { name.hasPrefix($0) } ? nil : temporaryReviewReason
+    }
+
     typealias PermanentRemover = @Sendable (URL, String) throws -> Void
 
     let id = "system-cache"
@@ -196,7 +209,9 @@ struct SystemCacheModule: ScanModule {
                             type: resourceValues.isDirectory == true ? .directory : .file,
                             module: id,
                             moduleName: "\(name) - \(category)",
-                            lastModified: try? url.scanResourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                            lastModified: try? url.scanResourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                            cleanupReviewReason: subdir == "C"
+                                ? nil : Self.reviewReason(forTemporaryItem: url.lastPathComponent)
                         ))
                     } catch {
                         continue

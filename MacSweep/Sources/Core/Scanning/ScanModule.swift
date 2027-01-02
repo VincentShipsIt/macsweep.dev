@@ -316,6 +316,11 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
         self.managedCleanupReceipt = managedCleanupReceipt
     }
 
+    /// False for temporary files that need a look first. They are cleaned only when a person picks them.
+    var isSelectedByDefault: Bool {
+        !(module == "system-cache" && cleanupReviewReason != nil)
+    }
+
     /// Builds a non-filesystem cleanup finding with canonical ownership and
     /// labeling derived from the closed action enum.
     init(

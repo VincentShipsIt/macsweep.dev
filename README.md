@@ -349,7 +349,8 @@ MacSweep treats scan results as a proposal, not permission to delete:
   move to Trash after dedicated validation, but removal of either root remains
   blocked. Paths are re-checked immediately before removal.
 - **Confirmation and deletion caps** - Operations above 1 GiB require explicit
-  confirmation. The cleanup engine blocks a single run above its 10 GiB hard cap.
+  confirmation. The cleanup engine blocks a single run above its 10 GiB hard cap,
+  so the Queue cleans what fits and keeps the rest for the next run.
 - **Live preflight checks** - MacSweep re-measures selected paths and applies the
   safety policy at deletion time instead of trusting stale scan metadata.
 - **Assistant guardrails** - AI-planned scans use the same safety checks as

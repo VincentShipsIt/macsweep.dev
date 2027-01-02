@@ -944,8 +944,8 @@ public enum CLIExecutor {
             }
             if !snapshot.warnings.isEmpty {
                 lines.append("")
-                lines.append("Warnings (\(snapshot.warnings.count)):")
-                for warning in snapshot.warnings.prefix(5) {
+                lines.append("Not fully checked (\(snapshot.warnings.count)):")
+                for warning in snapshot.warnings {
                     lines.append("  ! \(warning)")
                 }
             }

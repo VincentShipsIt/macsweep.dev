@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Queue shows six or more findings of the same kind as one row that opens, and
+  lists everything an audit could not check, including when Full Disk Access is off.
+
+### Fixed
+
+- **Loose temporary files are no longer "ready to clean".** They can be unfinished
+  work with no other copy, and cleaning them is permanent. They now need your
+  review, and `macsweep apply` skips them. Known tool caches that rebuild
+  themselves are still ready.
+- "Ready to clean" now only lists what cleanup accepts. The Bun and Cargo caches
+  moved to review and point to Package Managers (`#347`).
+- **Clean Ready** no longer fails when the selection is above your max delete
+  size. It cleans what fits and keeps the rest for the next clean (`#346`).
+
 ## [1.4.0] - 2026-12-24
 
 ### Added
